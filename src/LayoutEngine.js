@@ -38,6 +38,12 @@ export class LayoutEngine {
         (count, item) => Math.min(columnCount, count + this.#getColSpan(item, columnCount)),
         0,
       )
+    // Keep the dense fast path for normal grids. Wide spans may cover billions
+    // of columns while creating only a few distinct ranges of heights.
+    if (occupiedColumns > Math.max(256, items.length * 4)) {
+      return this.#calculateSparseMasonry(items, actualWidth, gap, columnCount, containerWidth, occupiedColumns)
+    }
+
     const columnHeights = new Array(occupiedColumns).fill(0)
     let maxima
 
@@ -100,6 +106,68 @@ export class LayoutEngine {
     }
 
     return this.#result(items, columnCount)
+  }
+
+  #calculateSparseMasonry(items, actualWidth, gap, columnCount, containerWidth, occupiedColumns) {
+    const runs = [{ start: 0, end: occupiedColumns, height: 0 }]
+    const maxima = []
+    for (const item of items) {
+      const span = this.#getColSpan(item, columnCount)
+      const height = this.#getHeight(item)
+      const placement = this.#findSparsePlacement(runs, span, occupiedColumns, maxima)
+      const start = runs[placement.run].start
+      const end = start + span
+
+      item.renderedWidth = span === columnCount
+        ? containerWidth
+        : this.#spanWidth(span, actualWidth, gap)
+      item.x = end === columnCount
+        ? this.#rightAlignedX(containerWidth, item.renderedWidth)
+        : start * actualWidth + start * gap
+      item.y = placement.height
+      item.renderedHeight = height
+
+      const bottom = placement.height + height + gap
+      this.#setSparseHeights(runs, placement.run, end, bottom)
+    }
+    return this.#result(items, columnCount)
+  }
+
+  #findSparsePlacement(runs, span, columnCount, maxima) {
+    let bestRun = 0
+    let bestHeight = Infinity
+    let head = 0
+    let tail = 0
+    let next = 0
+
+    // Shifting a window inside one run cannot lower its maximum. The first
+    // lowest window therefore always starts where a run begins.
+    for (let run = 0; run < runs.length; run += 1) {
+      const { start } = runs[run]
+      if (start > columnCount - span) break
+      while (head < tail && runs[maxima[head]].end <= start) head += 1
+      while (next < runs.length && runs[next].start < start + span) {
+        while (head < tail && runs[maxima[tail - 1]].height <= runs[next].height) tail -= 1
+        maxima[tail++] = next++
+      }
+
+      const height = runs[maxima[head]].height
+      if (height < bestHeight) {
+        bestRun = run
+        bestHeight = height
+        if (height === 0) break
+      }
+    }
+
+    return { run: bestRun, height: bestHeight }
+  }
+
+  #setSparseHeights(runs, first, end, height) {
+    const { start } = runs[first]
+    let after = first
+    while (after < runs.length && runs[after].end <= end) after += 1
+    if (after < runs.length && runs[after].start < end) runs[after].start = end
+    runs.splice(first, after - first, { start, end, height })
   }
 
   #calculateRow(items, actualWidth, gap, columnCount, containerWidth) {

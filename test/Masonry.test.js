@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import { Masonry } from '../src/Masonry.js'
+import { Masonry } from '../src/index.js'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>')
 globalThis.window = dom.window
@@ -310,6 +310,34 @@ test('does not commit a pending item that the caller has moved out of its wrappe
   masonry.destroy()
 })
 
+test('a card disconnected during append can destroy the grid without reconnecting inside it', async () => {
+  const { container } = createContainer()
+  const originalParent = document.createElement('aside')
+  document.body.append(originalParent)
+  const masonry = new Masonry(container, { columnWidth: 200 })
+  const connections = []
+  let onConnect = element => connections.push(element.parentElement)
+  let onDisconnect = () => masonry.destroy()
+  dom.window.customElements.define('grid-aborting-card', class extends dom.window.HTMLElement {
+    connectedCallback() { onConnect?.(this) }
+    disconnectedCallback() { onDisconnect?.() }
+  })
+  const element = document.createElement('grid-aborting-card')
+  originalParent.append(element)
+  try {
+    await assert.rejects(masonry.append([{ id: 'moved', element, height: 20, colSpan: 1 }]), /destroyed/)
+    assert.equal(element.parentElement, originalParent)
+    assert.deepEqual(connections, [originalParent, originalParent])
+    assert.equal(container.childElementCount, 0)
+  } finally {
+    onConnect = undefined
+    onDisconnect = undefined
+    masonry.destroy()
+    container.remove()
+    originalParent.remove()
+  }
+})
+
 test('waits for the media in a batch concurrently while keeping append order', async () => {
   const { container } = createContainer()
   const masonry = new Masonry(container, { columnWidth: 200, contentLoadTimeout: 1000 })
@@ -470,6 +498,30 @@ test('remove normalizes IDs in the same way as append', async () => {
   assert.equal(masonry.getItems().length, 0)
   assert.equal(container.children.length, 0)
   masonry.destroy()
+})
+
+test('remove completes when the detached card tears down its grid', async () => {
+  const { container } = createContainer()
+  const masonry = new Masonry(container, { columnWidth: 200 })
+  let onDisconnect = () => masonry.destroy()
+  dom.window.customElements.define('grid-owner-card', class extends dom.window.HTMLElement {
+    disconnectedCallback() { onDisconnect?.() }
+  })
+  const removed = document.createElement('grid-owner-card')
+  const retained = card('retained')
+  try {
+    await masonry.append([
+      { id: 'removed', element: removed, height: 20, colSpan: 1 },
+      { id: 'retained', element: retained, height: 20, colSpan: 1 },
+    ])
+    assert.doesNotThrow(() => masonry.remove('removed'))
+    assert.equal(removed.parentNode, null)
+    assert.deepEqual([...container.children], [retained])
+  } finally {
+    masonry.destroy()
+    onDisconnect = undefined
+    container.remove()
+  }
 })
 
 test('a stale rearm frame cannot resume loading after a newer callback returned false', async () => {

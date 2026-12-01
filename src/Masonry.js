@@ -30,6 +30,7 @@ export class Masonry {
   #infiniteScroll = null
   #loadGeneration = 0
   #resizeObserver
+  #contentBoxObserver
   #debouncedLayout
   #containerWidth = 0
   #containerMetrics
@@ -97,7 +98,7 @@ export class Masonry {
     try {
       this.#containerMetrics = this.#measureContainer()
       this.#containerWidth = this.#containerMetrics.width
-      this.#resizeObserver = new ResizeObserver(entries => {
+      const onResize = entries => {
         if (this.#destroyed) return
         let changed = false
         for (const entry of entries) {
@@ -120,7 +121,11 @@ export class Masonry {
           ) changed = true
         }
         if (changed) this.#debouncedLayout()
-      })
+      }
+      // Padding can resize the usable grid while the outside dimensions stay fixed.
+      this.#contentBoxObserver = new ResizeObserver(onResize)
+      this.#contentBoxObserver.observe(container, { box: 'content-box' })
+      this.#resizeObserver = new ResizeObserver(onResize)
       this.#resizeObserver.observe(container, { box: 'border-box' })
 
       if (this.#options.loadMore) {
@@ -265,6 +270,7 @@ export class Masonry {
         created.push({ data, wrapper, originParent, originNextSibling })
         this.#ownedWrappers.add(wrapper)
         wrapper.appendChild(data.element)
+        this.#assertActive()
         this.#container.appendChild(wrapper)
         this.#assertActive()
       }
@@ -364,6 +370,7 @@ export class Masonry {
     this.#wrapperItems.delete(item.wrapper)
     if (item.data.element.parentNode === item.wrapper) item.data.element.remove()
     item.wrapper.remove()
+    if (this.#destroyed) return
     this.#reindex()
     this.layout()
   }
@@ -415,7 +422,6 @@ export class Masonry {
       : first
 
     for (const item of result.items) {
-      item.wrapper.style.width = `${item.renderedWidth}px`
       item.wrapper.style.transform = `translate3d(${item.x + this.#containerMetrics.left}px, ${item.y + this.#containerMetrics.top}px, 0)`
     }
     this.#container.style.height = `${result.containerHeight + this.#containerMetrics.heightExtra}px`
@@ -442,6 +448,7 @@ export class Masonry {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#resizeObserver?.disconnect()
+    this.#contentBoxObserver?.disconnect()
     this.#infiniteScroll?.destroy()
     this.#debouncedLayout?.cancel()
     this.#contentLoader.cancelAll()
@@ -622,17 +629,19 @@ export class Masonry {
     const right = pixels('paddingRight')
     const top = pixels('paddingTop')
     const bottom = pixels('paddingBottom')
-    const leftBorder = pixels('borderLeftWidth')
-    const horizontalBorder = leftBorder + pixels('borderRightWidth')
-    const scrollbarWidth = container.offsetWidth > 0
-      ? Math.max(0, container.offsetWidth - container.clientWidth - Math.round(horizontalBorder))
-      : 0
     const borderBox = style.boxSizing === 'border-box'
+    const clientWidth = container.clientWidth
+    const offsetWidth = borderBox ? container.offsetWidth : 0
+    const horizontalBorder = borderBox ? pixels('borderLeftWidth') + pixels('borderRightWidth') : 0
+    const scrollbarWidth = offsetWidth > 0
+      ? Math.max(0, offsetWidth - clientWidth - Math.round(horizontalBorder))
+      : 0
     const cssWidth = Number.parseFloat(style.width)
-    const layoutWidth = container.clientWidth || container.getBoundingClientRect().width
+    const layoutWidth = clientWidth || container.getBoundingClientRect().width
+    // Resolved content-box widths already exclude the scrollbar gutter.
     const width = layoutWidth > 0
       ? Number.isFinite(cssWidth)
-        ? cssWidth - (borderBox ? left + right + horizontalBorder : 0) - scrollbarWidth
+        ? cssWidth - (borderBox ? left + right + horizontalBorder + scrollbarWidth : 0)
         : layoutWidth - left - right
       : 0
     return {

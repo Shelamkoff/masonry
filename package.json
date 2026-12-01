@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/masonry",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Framework-agnostic responsive masonry grid with row and column modes, column spans, media-aware measurement, transitions, and infinite loading",
   "type": "module",
   "sideEffects": [

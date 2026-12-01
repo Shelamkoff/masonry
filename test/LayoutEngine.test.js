@@ -67,6 +67,66 @@ test('masonry recalculates window maxima when consecutive items change their spa
   ])
 })
 
+test('wide spans use the earliest shortest group even beyond the JavaScript array limit', () => {
+  const wide = 2 ** 32
+  const items = [
+    item('first', 10, wide), item('second', 20, wide),
+    item('bridge', 5, wide + 1), item('last', 7),
+  ]
+
+  const result = new LayoutEngine().calculate(items, 3 * wide, 1, 0)
+
+  assert.equal(result.columnCount, 3 * wide)
+  assert.deepEqual(result.items.map(({ x, y }) => [x, y]), [[0, 0], [wide, 0], [0, 20], [2 * wide, 0]])
+  assert.equal(result.containerHeight, 25)
+})
+
+test('mixed spans match an exhaustive shortest-group search across narrow and wide grids', () => {
+  const engine = new LayoutEngine()
+  let seed = 52731
+  const random = maximum => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return (seed >>> 8) % maximum
+  }
+
+  for (const columns of [7, 255, 256, 257, 533]) {
+    for (let scenario = 0; scenario < 8; scenario += 1) {
+      const gap = scenario % 3
+      const columnWidth = 3
+      const items = Array.from({ length: 10 + random(24) }, (_, index) => {
+        const span = index % 6 === 0 ? 1 : 1 + random(columns + 1)
+        const entry = item(String(index), random(30), span)
+        if (index % 4 === 0) delete entry.data.height
+        return entry
+      })
+      const skyline = new Array(columns).fill(0)
+      const expected = items.map(({ data, renderedHeight }) => {
+        const span = Math.min(data.colSpan, columns)
+        let bestColumn = 0
+        let bestY = Infinity
+        for (let start = 0; start + span <= columns; start += 1) {
+          let tallest = 0
+          for (let column = start; column < start + span; column += 1) {
+            tallest = Math.max(tallest, skyline[column])
+          }
+          if (tallest < bestY) {
+            bestColumn = start
+            bestY = tallest
+          }
+        }
+        skyline.fill(bestY + renderedHeight + gap, bestColumn, bestColumn + span)
+        return [bestColumn * (columnWidth + gap), bestY, span * (columnWidth + gap) - gap, renderedHeight]
+      })
+
+      const result = engine.calculate(items, columns * (columnWidth + gap) - gap, columnWidth, gap)
+      assert.equal(result.columnCount, columns)
+      assert.deepEqual(result.items.map(({ x, y, renderedWidth, renderedHeight }) =>
+        [x, y, renderedWidth, renderedHeight]), expected, `${columns} columns, scenario ${scenario}`)
+      assert.equal(result.containerHeight, Math.max(...expected.map(([, y, , height]) => y + height)))
+    }
+  }
+})
+
 test('row mode starts every row below the tallest item in the prior row', () => {
   const items = [
     item('a', 100),

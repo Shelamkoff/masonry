@@ -189,6 +189,44 @@ for (const name of names) {
       })
     })
 
+    test('changes to the content and border boxes both trigger layout', async () => {
+      await check(async page => {
+        await page.evaluate(async () => {
+          const container = document.createElement('section')
+          container.id = 'grid'
+          container.style.cssText = 'width:620px;box-sizing:border-box'
+          document.body.appendChild(container)
+          globalThis.grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0 })
+          await grid.append(Array.from({ length: 3 }, (_, index) => {
+            const element = document.createElement('article')
+            element.style.height = '30px'
+            return { id: String(index), element, height: 30, colSpan: 1 }
+          }))
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        })
+        assert.equal(await page.evaluate(() => grid.getColumnCount()), 3)
+
+        await page.evaluate(() => { document.querySelector('#grid').style.paddingInline = '50px' })
+        await page.waitForFunction(
+          () => document.querySelector('#grid > .masonry-item').style.width === '255px',
+          null,
+          { timeout: 3_000 },
+        )
+        assert.equal(await page.evaluate(() => grid.getColumnCount()), 2)
+        assert.equal(await page.locator('#grid').evaluate(container => container.offsetWidth), 620)
+
+        // The usable width stays 520px. Moving the padding edge must still reposition the cards.
+        await page.evaluate(() => {
+          document.querySelector('#grid').style.cssText = 'width:520px;box-sizing:content-box;padding-inline:20px'
+        })
+        await page.waitForFunction(() => {
+          const container = document.querySelector('#grid')
+          return container.firstElementChild.getBoundingClientRect().left - container.getBoundingClientRect().left === 20
+        }, null, { timeout: 3_000 })
+        await page.evaluate(() => grid.destroy())
+      })
+    })
+
     test('media completing after the timeout causes an automatic relayout', async () => {
       await check(async page => {
         let release
@@ -299,9 +337,12 @@ for (const name of names) {
       await check(async page => {
         const results = await page.evaluate(async () => {
           const results = []
-          for (const gutter of ['stable', 'stable both-edges']) {
+          for (const [sizing, gutter] of [
+            ['border-box', 'stable'], ['border-box', 'stable both-edges'],
+            ['content-box', 'stable'], ['content-box', 'stable both-edges'],
+          ]) {
             const container = document.createElement('section')
-            container.style.cssText = `width:300px;box-sizing:border-box;padding:10px;border:2px solid black;overflow-y:scroll;scrollbar-gutter:${gutter}`
+            container.style.cssText = `width:300px;box-sizing:${sizing};padding:10px;border:2px solid black;overflow-y:scroll;scrollbar-gutter:${gutter}`
             document.body.appendChild(container)
             const availableWidth = container.clientWidth - 20
             const expectedLeft = container.clientLeft + 10
@@ -313,6 +354,7 @@ for (const name of names) {
             const containerBox = container.getBoundingClientRect()
             const firstBox = container.firstElementChild.getBoundingClientRect()
             results.push({
+              sizing, gutter,
               columns: grid.getColumnCount(), expectedColumns: Math.max(1, Math.floor(availableWidth / 130)),
               left: firstBox.left - containerBox.left, expectedLeft,
               width: firstBox.width, expectedWidth: availableWidth / Math.max(1, Math.floor(availableWidth / 130)),
