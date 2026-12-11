@@ -44,6 +44,7 @@ export class Masonry {
   #wrapperItems = new WeakMap()
   #autoSpanWrappers = new WeakSet()
   #animationFrames = new Set()
+  #frameSource
   #originalHeight
   #originalPosition
   #originalHeightPriority
@@ -55,11 +56,8 @@ export class Masonry {
    * @param {import('./types').MasonryOptions} options
    */
   constructor(container, options) {
-    if (typeof document === 'undefined' || typeof HTMLElement === 'undefined') {
+    if (typeof document === 'undefined' && !container?.ownerDocument) {
       throw new Error('Masonry requires a browser document')
-    }
-    if (typeof ResizeObserver !== 'function') {
-      throw new Error('Masonry requires ResizeObserver support')
     }
 
     if (typeof container === 'string') {
@@ -69,9 +67,17 @@ export class Masonry {
       }
       container = resolved
     }
-    if (!(container instanceof HTMLElement)) {
+    if (!isHTMLElement(container)) {
       throw new TypeError('Masonry container must be an HTMLElement or a valid selector')
     }
+
+    const view = container.ownerDocument.defaultView ?? globalThis
+    const ResizeObserverCtor = view.ResizeObserver ?? globalThis.ResizeObserver
+    if (typeof ResizeObserverCtor !== 'function') {
+      throw new Error('Masonry requires ResizeObserver support')
+    }
+    this.#frameSource = typeof view.requestAnimationFrame === 'function'
+      && typeof view.cancelAnimationFrame === 'function' ? view : globalThis
 
     this.#container = container
     this.#options = this.#normalizeOptions(options)
@@ -79,7 +85,7 @@ export class Masonry {
       timeout: this.#options.contentLoadTimeout,
     })
 
-    if (this.#options.loadMore && typeof IntersectionObserver !== 'function') {
+    if (this.#options.loadMore && typeof (view.IntersectionObserver ?? globalThis.IntersectionObserver) !== 'function') {
       throw new Error('Masonry infinite scrolling requires IntersectionObserver support')
     }
 
@@ -123,9 +129,9 @@ export class Masonry {
         if (changed) this.#debouncedLayout()
       }
       // Padding can resize the usable grid while the outside dimensions stay fixed.
-      this.#contentBoxObserver = new ResizeObserver(onResize)
+      this.#contentBoxObserver = new ResizeObserverCtor(onResize)
       this.#contentBoxObserver.observe(container, { box: 'content-box' })
-      this.#resizeObserver = new ResizeObserver(onResize)
+      this.#resizeObserver = new ResizeObserverCtor(onResize)
       this.#resizeObserver.observe(container, { box: 'border-box' })
 
       if (this.#options.loadMore) {
@@ -258,7 +264,7 @@ export class Masonry {
         this.#assertActive()
         const originParent = data.element.parentNode
         const originNextSibling = data.element.nextSibling
-        const wrapper = document.createElement('div')
+        const wrapper = this.#container.ownerDocument.createElement('div')
         wrapper.className = 'masonry-item'
         wrapper.dataset.masonryId = data.id
         wrapper.dataset.masonryIndex = String(this.#items.length + created.length)
@@ -456,7 +462,7 @@ export class Masonry {
     this.#container.removeEventListener('load', this.#mediaHandler, true)
     this.#container.removeEventListener('error', this.#mediaHandler, true)
 
-    for (const frame of this.#animationFrames) cancelAnimationFrame(frame)
+    for (const frame of this.#animationFrames) this.#frameSource.cancelAnimationFrame(frame)
     this.#animationFrames.clear()
 
     for (const item of this.#items) {
@@ -666,7 +672,7 @@ export class Masonry {
   }
 
   #scheduleFrame(callback) {
-    const frame = requestAnimationFrame(() => {
+    const frame = this.#frameSource.requestAnimationFrame(() => {
       this.#animationFrames.delete(frame)
       if (!this.#destroyed) callback()
     })

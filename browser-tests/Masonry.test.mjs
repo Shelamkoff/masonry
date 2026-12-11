@@ -85,6 +85,62 @@ for (const name of names) {
       }
     }
 
+    test('owns layout, cards and teardown in an iframe container', async () => {
+      await check(async page => {
+        const observation = await page.evaluate(async () => {
+          const frame = document.createElement('iframe')
+          document.body.append(frame)
+          const owner = frame.contentDocument
+          const view = frame.contentWindow
+          const container = owner.createElement('section')
+          container.style.cssText = 'width: 460px; height: 7px; position: static'
+          owner.body.append(container)
+          const first = owner.createElement('article')
+          const second = owner.createElement('article')
+          first.textContent = 'First'
+          second.textContent = 'Second'
+          let grid
+          try {
+            grid = new Masonry(container, { columnWidth: 200, gap: 12 })
+            await grid.append([
+              { id: 'first', element: first, height: 30, colSpan: 1 },
+              { id: 'second', element: second, height: 45, colSpan: 1 },
+            ])
+            const laidOut = {
+              columns: grid.getColumnCount(),
+              ids: grid.getItems().map(item => item.id),
+              wrappersInOwnerRealm: [...container.children].every(node => node instanceof view.HTMLElement),
+              height: container.style.height,
+              mounted: container.classList.contains('masonry-container'),
+            }
+            grid.destroy()
+            return {
+              ...laidOut,
+              originalCards: container.children[0] === first && container.children[1] === second,
+              restoredHeight: container.style.height,
+              restoredPosition: container.style.position,
+              removedContainerClass: !container.classList.contains('masonry-container'),
+            }
+          } finally {
+            grid?.destroy()
+            frame.remove()
+          }
+        })
+        assert.deepEqual(observation, {
+          columns: 2,
+          ids: ['first', 'second'],
+          wrappersInOwnerRealm: true,
+          height: '45px',
+          mounted: true,
+          originalCards: true,
+          restoredHeight: '7px',
+          restoredPosition: 'static',
+          removedContainerClass: true,
+        })
+      })
+    })
+
+
     test('all layout modes keep mixed-height cards inside the grid without overlap', async () => {
       await check(async page => {
         const failures = await page.evaluate(async () => {
