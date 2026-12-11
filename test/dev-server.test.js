@@ -7,6 +7,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 async function startServer(t, { host = '127.0.0.1', mapHostToLoopback = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'masonry-server-'))
@@ -34,7 +35,7 @@ dns.lookup = (...args) => {
   queueMicrotask(() => onLookup(null, '127.0.0.1', 4))
 }
 `)
-    args.push('--import', resolver)
+    args.push('--import', pathToFileURL(resolver).href)
   }
   args.push(join(root, 'scripts/dev-server.mjs'))
   const child = spawn(process.execPath, args, {
