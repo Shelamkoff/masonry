@@ -452,6 +452,28 @@ for (const name of names) {
       })
     })
 
+    test('infinite loading continues when each short page replaces the previous card', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          const container = document.body.appendChild(document.createElement('section'))
+          let pageNumber = 0
+          globalThis.grid = new Masonry(container, {
+            columnWidth: 200,
+            async loadMore() {
+              const page = ++pageNumber
+              const element = document.createElement('article')
+              await grid.append([{ id: String(page), element, height: 30, colSpan: 1 }])
+              if (page > 1) grid.remove(String(page - 1))
+              return page < 3
+            },
+          })
+        })
+        await page.waitForFunction(() => grid.getItems()[0]?.id === '3', null, { timeout: 2000 })
+        assert.deepEqual(await page.evaluate(() => grid.getItems().map(item => item.id)), ['3'])
+        await page.evaluate(() => grid.destroy())
+      })
+    })
+
     test('repeated teardown restores elements and leaves no wrappers or sentinels', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {

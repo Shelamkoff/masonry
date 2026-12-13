@@ -23,7 +23,7 @@ export class Masonry {
   #events = new EventBus()
   #container
   #options
-  /** @type {import('./types').LayoutItem[]} */
+  /** @type {Array<import('./types').LayoutItem & { loadGeneration: number }>} */
   #items = []
   #layoutEngine = new LayoutEngine()
   #contentLoader
@@ -141,12 +141,12 @@ export class Masonry {
             const generation = ++this.#loadGeneration
             this.emit('scroll:loadmore')
             if (this.#destroyed) return false
-            const previousCount = this.#items.length
             const shouldContinue = await this.#options.loadMore()
             await this.#appendQueue
-            if (!this.#destroyed && shouldContinue !== false && this.#items.length > previousCount) {
+            // A windowed feed may remove older items while adding a page.
+            // The tail belongs to this load only if a new item is still present.
+            if (!this.#destroyed && shouldContinue !== false && this.#items.at(-1)?.loadGeneration === generation) {
               // Reobserve after the dependency has released its in-flight guard.
-              // Only a successful append can rearm it, avoiding empty-loader loops.
               this.#scheduleFrame(() => {
                 if (generation !== this.#loadGeneration) return
                 this.#infiniteScroll.setLoading(true)
@@ -212,8 +212,8 @@ export class Masonry {
     return this.#events.once(event, handler)
   }
 
-  emit(event, data) {
-    this.#events.emit(event, data)
+  emit(event, ...args) {
+    this.#events.emit(event, ...args)
   }
 
   /**
@@ -313,6 +313,7 @@ export class Masonry {
         entry.layoutItem = {
           data,
           wrapper,
+          loadGeneration: this.#loadGeneration,
           x: 0,
           y: 0,
           renderedWidth: width,
@@ -554,33 +555,39 @@ export class Masonry {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
         throw new TypeError(`Masonry item at index ${index} must be an object`)
       }
-      if (typeof item.id !== 'string' || item.id.trim() === '') {
+      const { id: rawId, element, height, colSpan, meta, ...data } = item
+      if (typeof rawId !== 'string' || rawId.trim() === '') {
         throw new TypeError(`Masonry item at index ${index} must have a non-empty string id`)
       }
-      if (!isHTMLElement(item.element)) {
-        throw new TypeError(`Masonry item "${item.id}" element must be an HTMLElement`)
+      const id = rawId.trim()
+      if (!isHTMLElement(element)) {
+        throw new TypeError(`Masonry item "${id}" element must be an HTMLElement`)
       }
-      if (item.height !== undefined && (!Number.isFinite(item.height) || item.height < 0)) {
-        throw new RangeError(`Masonry item "${item.id}" height must be a non-negative finite number`)
+      if (height !== undefined && (!Number.isFinite(height) || height < 0)) {
+        throw new RangeError(`Masonry item "${id}" height must be a non-negative finite number`)
       }
-      if (item.colSpan !== undefined && (!Number.isInteger(item.colSpan) || item.colSpan < 1)) {
-        throw new RangeError(`Masonry item "${item.id}" colSpan must be a positive integer`)
+      if (colSpan !== undefined && (!Number.isInteger(colSpan) || colSpan < 1)) {
+        throw new RangeError(`Masonry item "${id}" colSpan must be a positive integer`)
       }
 
-      const id = item.id.trim()
       if (ids.has(id) || existingIds.has(id) || this.#reservedIds.has(id)) {
         throw new Error(`Masonry item id "${id}" is already in use`)
       }
       if (
-        elements.has(item.element)
-        || existingElements.has(item.element)
-        || this.#reservedElements.has(item.element)
+        elements.has(element)
+        || existingElements.has(element)
+        || this.#reservedElements.has(element)
       ) {
         throw new Error(`Masonry item "${id}" reuses an element that is already in use`)
       }
       ids.add(id)
-      elements.add(item.element)
-      return { ...item, id }
+      elements.add(element)
+      data.id = id
+      data.element = element
+      if (height !== undefined) data.height = height
+      if (colSpan !== undefined) data.colSpan = colSpan
+      if (meta !== undefined) data.meta = meta
+      return data
     })
 
     this.#validateElementPlacement(normalized)

@@ -120,12 +120,25 @@ test('the demo server confines symlinks and directory indexes to public files', 
   const server = await startServer(t)
   const externalFile = join(server.directory, 'outside.txt')
   await writeFile(externalFile, 'example file outside the document root')
-  await symlink(externalFile, join(server.root, 'linked.txt'))
+  let file = '/linked.txt'
+  let index = '/linked-index/'
   await mkdir(join(server.root, 'linked-index'))
-  await symlink(externalFile, join(server.root, 'linked-index', 'index.html'))
+  try {
+    await symlink(externalFile, join(server.root, 'linked.txt'))
+    await symlink(externalFile, join(server.root, 'linked-index', 'index.html'))
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
+    // Exercise both the explicit file and directory index through a junction.
+    const external = join(server.directory, 'external')
+    await mkdir(external)
+    await copyFile(externalFile, join(external, 'index.html'))
+    await symlink(external, join(server.root, 'linked'), 'junction')
+    file = '/linked/index.html'
+    index = '/linked/'
+  }
 
-  assert.equal((await server.get('/linked.txt')).status, 404)
-  assert.equal((await server.get('/linked-index/')).status, 404)
+  assert.equal((await server.get(file)).status, 404)
+  assert.equal((await server.get(index)).status, 404)
 })
 
 test('the demo server rejects encoded traversal and malformed percent encoding', async t => {

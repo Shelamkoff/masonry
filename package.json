@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/masonry",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Framework-agnostic responsive masonry grid with row and column modes, column spans, media-aware measurement, transitions, and infinite loading",
   "type": "module",
   "sideEffects": [
@@ -23,10 +23,10 @@
   "scripts": {
     "build": "node scripts/build-package.mjs",
     "demo": "node scripts/dev-server.mjs /demo.html",
-    "test": "node --test test/*.test.js",
+    "test": "node scripts/run-node-tests.mjs test .test.js",
     "test:types": "npm run build && node scripts/check-types.mjs",
     "test:package": "node scripts/check-package.mjs",
-    "test:browser": "node --test browser-tests/*.test.mjs",
+    "test:browser": "node scripts/run-node-tests.mjs browser-tests .test.mjs",
     "verify": "npm test && npm run test:types && npm run test:package && npm run test:browser",
     "prepublishOnly": "npm run verify",
     "prepack": "npm run build"

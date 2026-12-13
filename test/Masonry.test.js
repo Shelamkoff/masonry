@@ -110,6 +110,31 @@ test('appends, lays out, emits clicks, and returns defensive data objects', asyn
   masonry.destroy()
 })
 
+test('append snapshots item properties supplied by class getters', async () => {
+  const { container } = createContainer()
+  const masonry = new Masonry(container, { columnWidth: 200, gap: 10 })
+  const element = card('article')
+  const meta = { title: 'Details' }
+  class Article {
+    get id() { return ' article ' }
+    get element() { return element }
+    get height() { return 75 }
+    get colSpan() { return 2 }
+    get meta() { return meta }
+  }
+
+  try {
+    await masonry.append([new Article()])
+    const [item] = masonry.getItems()
+    assert.equal(item.element, element)
+    assert.deepEqual(item, { id: 'article', element, height: 75, colSpan: 2, meta })
+    assert.equal(element.parentElement.style.width, '410px')
+    assert.equal(container.style.height, '75px')
+  } finally {
+    masonry.destroy()
+  }
+})
+
 test('a rejected append does not poison later queued operations', async () => {
   const { container, setWidth } = createContainer(0)
   const masonry = new Masonry(container, { columnWidth: 200 })
@@ -180,6 +205,25 @@ test('validates containers, options, and item descriptors', () => {
     RangeError,
   )
   masonry.destroy()
+})
+
+test('scroll:loadmore has no arguments and scroll:error receives the rejected value', async () => {
+  const { container } = createContainer()
+  const error = new Error('Failed to load')
+  const grid = new Masonry(container, {
+    columnWidth: 200,
+    loadMore: () => Promise.reject(error),
+  })
+  const events = []
+  grid.on('scroll:loadmore', (...args) => events.push(['load', ...args]))
+  grid.on('scroll:error', (...args) => events.push(['error', ...args]))
+  try {
+    FakeIntersectionObserver.instances.at(-1).intersect()
+    await flush()
+    assert.deepEqual(events, [['load'], ['error', error]])
+  } finally {
+    grid.destroy()
+  }
 })
 
 test('stops infinite loading when loadMore returns false', async () => {
