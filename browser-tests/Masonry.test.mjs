@@ -9,6 +9,21 @@ import { chromium, firefox, webkit } from 'playwright'
 const browsers = { chromium, firefox, webkit }
 const names = (process.env.MASONRY_BROWSERS ?? 'chromium,firefox,webkit').split(',')
 const root = fileURLToPath(new URL('../', import.meta.url))
+// A workspace may hoist these modules outside the demo server root. Serve
+// only the fixture imports in Playwright. Normal npm installs use the server.
+const linkedModules = new Map()
+for (const [name, files] of [
+  ['@shelamkoff/event-bus', ['dist/index.js', 'dist/src/EventBus.js']],
+  ['@shelamkoff/infinite-scroll', ['dist/src/index.js', 'dist/src/InfiniteScroll.js']],
+]) {
+  const manifest = import.meta.resolve(name + '/package.json')
+  const base = '/node_modules/' + name + '/'
+  if (manifest === new URL('..' + base + 'package.json', import.meta.url).href) continue
+  for (const file of files) {
+    linkedModules.set(base + file, fileURLToPath(new URL(file, manifest)))
+  }
+}
+
 let server
 let url
 
@@ -75,6 +90,10 @@ for (const name of names) {
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
       try {
+        for (const [pathname, path] of linkedModules) {
+          await page.route(new URL(pathname, url).href, route =>
+            route.fulfill({ path, contentType: 'text/javascript; charset=utf-8' }))
+        }
         await page.goto(url)
         await page.waitForFunction(() => typeof globalThis.Masonry === 'function')
         await run(page)
