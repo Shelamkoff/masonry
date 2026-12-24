@@ -624,3 +624,56 @@ test('late image loading updates automatic spans even when its displayed height 
   assert.equal(image.parentElement.style.width, '620px')
   masonry.destroy()
 })
+
+test('relayout reports the new column count once and leaves independent listeners intact', async () => {
+  const { container, setWidth } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0, fadeInDuration: 0 })
+  try {
+    await grid.append([
+      { id: 'a', element: card('A'), height: 100 },
+      { id: 'b', element: card('B'), height: 60 },
+    ])
+    const notifications = []
+    const listen = event => notifications.push(event.columnCount)
+    grid.on('layout:complete', listen)
+    grid.once('layout:complete', event => notifications.push(event.containerHeight))
+    setWidth(200)
+    grid.layout()
+    grid.off('layout:complete', listen)
+    setWidth(620)
+    grid.layout()
+    assert.deepEqual(notifications, [1, 170])
+    assert.equal(grid.getColumnCount(), 3)
+    assert.equal(container.style.height, '100px')
+  } finally { grid.destroy(); container.remove() }
+})
+
+test('a queued container resize lays out only surviving cards and cannot revive an unmounted grid', { timeout: 3000 }, async () => {
+  const { container, setWidth } = createContainer(620)
+  const start = FakeResizeObserver.instances.length
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0, fadeInDuration: 0 })
+  try {
+    await grid.append(['one', 'two', 'three'].map(id => ({ id, element: card(id), height: 100 })))
+    const notify = () => {
+      for (const observer of FakeResizeObserver.instances.slice(start)) observer.callback([{ target: container }])
+    }
+    assert.equal(grid.getColumnCount(), 3)
+    setWidth(200)
+    notify()
+    grid.remove('two')
+    const next = new Promise(resolve => grid.once('layout:complete', resolve))
+    setWidth(210)
+    notify()
+    await next
+    assert.deepEqual(grid.getItems().map(item => item.id), ['one', 'three'])
+    assert.equal(grid.getColumnCount(), 1)
+    assert.equal(container.style.height, '210px')
+    setWidth(620)
+    notify()
+    grid.destroy()
+    notify()
+    await new Promise(resolve => setTimeout(resolve, 130))
+    assert.equal(container.querySelector('.masonry-item'), null)
+    assert.equal(container.style.height, '')
+  } finally { grid.destroy(); container.remove() }
+})
