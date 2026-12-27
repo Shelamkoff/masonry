@@ -11,7 +11,10 @@
       "types": "./dist/src/index.d.ts",
       "import": "./dist/src/index.js"
     },
-    "./styles.css": "./dist/styles/masonry.css",
+    "./styles.css": {
+      "types": "./dist/styles/masonry.d.ts",
+      "default": "./dist/styles/masonry.css"
+    },
     "./package.json": "./package.json"
   },
   "files": [

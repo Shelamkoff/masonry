@@ -1,3 +1,4 @@
+import '@shelamkoff/masonry/styles.css'
 import {
   Masonry,
   type LayoutMode,
