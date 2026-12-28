@@ -967,3 +967,27 @@ test('a late image with the wrapper class still updates its card span', async ()
     container.remove()
   }
 })
+
+test('delegated events use the owning grid even when content repeats both CSS classes', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10 })
+  const element = card('photo')
+  element.className = 'masonry-container'
+  const image = document.createElement('img')
+  image.className = 'masonry-item'
+  element.append(image)
+  try {
+    await grid.append([{ id: 'photo', element, height: 100 }])
+    const clicks = []
+    grid.on('item:click', ({ item }) => clicks.push(item.id))
+    image.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    Object.defineProperty(image, 'naturalWidth', { value: 600 })
+    image.dispatchEvent(new dom.window.Event('load'))
+    await new Promise(resolve => setTimeout(resolve, 130))
+    assert.deepEqual(clicks, ['photo'])
+    assert.equal(grid.getItems()[0].colSpan, 3)
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})

@@ -4,8 +4,8 @@ import { ContentLoader } from './ContentLoader.js'
 import { LayoutEngine } from './LayoutEngine.js'
 import { debounce, getColumnCount as calculateColumnCount, isHTMLElement } from './utils.js'
 
-// A card or one of its descendants can have the same class as a wrapper.
-const WRAPPER_SELECTOR = '.masonry-container > .masonry-item'
+// Real nested grids own their events. User content can reuse any CSS class.
+const gridWrappers = new WeakSet()
 const LAYOUT_MODES = new Set(['masonry', 'row', 'column'])
 const DEFAULTS = {
   layoutMode: 'masonry',
@@ -167,17 +167,7 @@ export class Masonry {
       }
 
       this.#clickHandler = event => {
-        if (event.target?.nodeType !== 1) return
-        const wrapper = event.target.closest(WRAPPER_SELECTOR)
-        if (
-          !wrapper
-          || wrapper.parentElement !== this.#container
-          || !this.#ownedWrappers.has(wrapper)
-        ) {
-          return
-        }
-
-        const item = this.#wrapperItems.get(wrapper)
+        const item = this.#eventItem(event.target)
         if (!item) return
         this.emit('item:click', {
           item: { ...item.data },
@@ -187,10 +177,8 @@ export class Masonry {
       }
       container.addEventListener('click', this.#clickHandler)
       this.#mediaHandler = event => {
-        if (event.target?.nodeType !== 1) return
-        const wrapper = event.target.closest(WRAPPER_SELECTOR)
-        const item = this.#wrapperItems.get(wrapper)
-        if (!item || !this.#ownedWrappers.has(wrapper) || !this.#autoSpanWrappers.has(wrapper)) return
+        const item = this.#eventItem(event.target)
+        if (!item || !this.#autoSpanWrappers.has(item.wrapper)) return
         if (item.data.colSpan !== this.#detectColSpan(
           item.data.element, this.#options.columnWidth, this.getColumnCount(),
         )) this.#debouncedLayout()
@@ -199,6 +187,14 @@ export class Masonry {
       container.addEventListener('error', this.#mediaHandler, true)
     } catch (error) {
       try { this.destroy() } finally { throw error }
+    }
+  }
+
+  #eventItem(target) {
+    for (let node = target; node && node !== this.#container; node = node.parentElement) {
+      if (!gridWrappers.has(node)) continue
+      if (node.parentElement !== this.#container || !this.#ownedWrappers.has(node)) return
+      return this.#wrapperItems.get(node)
     }
   }
 
@@ -278,6 +274,7 @@ export class Masonry {
         wrapper.style.width = `${initialSpan * actualWidth + (initialSpan - 1) * gap}px`
         created.push({ data, wrapper, originParent, originNextSibling })
         this.#ownedWrappers.add(wrapper)
+        gridWrappers.add(wrapper)
         wrapper.appendChild(data.element)
         this.#assertActive()
         this.#container.appendChild(wrapper)
@@ -363,6 +360,7 @@ export class Masonry {
       }
       for (const entry of created) {
         this.#ownedWrappers.delete(entry.wrapper)
+        gridWrappers.delete(entry.wrapper)
         // Preserve the append failure and continue restoring the entire batch.
         try { this.#resizeObserver.unobserve(entry.wrapper) } catch { /* rollback */ }
         this.#wrapperItems.delete(entry.wrapper)
@@ -390,6 +388,7 @@ export class Masonry {
     if (index === -1) return
     const [item] = this.#items.splice(index, 1)
     this.#ownedWrappers.delete(item.wrapper)
+    gridWrappers.delete(item.wrapper)
     try {
       this.#resizeObserver.unobserve(item.wrapper)
     } finally {
@@ -500,7 +499,10 @@ export class Masonry {
       }
       item.wrapper.remove()
     }
-    for (const wrapper of this.#ownedWrappers) wrapper.remove()
+    for (const wrapper of this.#ownedWrappers) {
+      gridWrappers.delete(wrapper)
+      wrapper.remove()
+    }
 
     this.#items = []
     this.#ownedWrappers.clear()
