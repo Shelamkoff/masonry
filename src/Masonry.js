@@ -361,6 +361,10 @@ export class Masonry {
       }
       this.#rollbackCreated(created)
       this.#reindex()
+      if (committed && !this.#destroyed) {
+        // Reveal scheduling can fail after layout has resized the feed.
+        try { this.layout() } catch { /* preserve the original append failure */ }
+      }
       throw error
     }
   }
@@ -474,9 +478,9 @@ export class Masonry {
     release(() => this.#infiniteScroll?.destroy())
     release(() => this.#debouncedLayout?.cancel())
     release(() => this.#contentLoader.cancelAll())
-    this.#container.removeEventListener('click', this.#clickHandler)
-    this.#container.removeEventListener('load', this.#mediaHandler, true)
-    this.#container.removeEventListener('error', this.#mediaHandler, true)
+    release(() => this.#container.removeEventListener('click', this.#clickHandler))
+    release(() => this.#container.removeEventListener('load', this.#mediaHandler, true))
+    release(() => this.#container.removeEventListener('error', this.#mediaHandler, true))
 
     for (const frame of this.#animationFrames) release(() => this.#frameSource.cancelAnimationFrame(frame))
     this.#animationFrames.clear()
@@ -711,7 +715,8 @@ export class Masonry {
       this.#animationFrames.delete(frame)
       if (!this.#destroyed) callback()
     })
-    this.#animationFrames.add(frame)
+    if (this.#destroyed) this.#frameSource.cancelAnimationFrame(frame)
+    else this.#animationFrames.add(frame)
   }
 
   #rollbackCreated(created) {

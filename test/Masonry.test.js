@@ -784,3 +784,56 @@ test('a failed unobserve during rollback preserves the original error and restor
     assert.equal(container.querySelector('.masonry-item'), null)
   } finally { grid.destroy() }
 })
+
+test('a rejected reveal restores the layout and scroll sentinel for the surviving cards', async t => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200, gap: 0, loadMore: () => false })
+  try {
+    await grid.append([{ id: 'keep', element: card('keep'), height: 40 }])
+    const sentinel = container.querySelector('.masonry-sentinel')
+    const failure = new Error('frame unavailable')
+    t.mock.method(globalThis, 'requestAnimationFrame', () => { throw failure })
+    await assert.rejects(grid.append([{ id: 'drop', element: card('drop'), height: 120 }]), error => error === failure)
+    assert.deepEqual(grid.getItems().map(item => item.id), ['keep'])
+    assert.equal(container.style.height, '40px')
+    assert.equal(sentinel.style.top, '40px')
+  } finally { grid.destroy() }
+})
+
+test('a failed DOM listener removal still releases cards, frame callbacks and styles', async t => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const element = card('owned')
+  const cancel = t.mock.method(globalThis, 'cancelAnimationFrame')
+  await grid.append([{ id: 'one', element, height: 60 }])
+  const remove = container.removeEventListener.bind(container)
+  const failure = new Error('removal failed')
+  const removed = []
+  container.removeEventListener = (name, ...args) => {
+    remove(name, ...args)
+    removed.push(name)
+    if (name === 'click') throw failure
+  }
+  assert.throws(() => grid.destroy(), error => error === failure)
+  assert.deepEqual(removed, ['click', 'load', 'error'])
+  assert.equal(cancel.mock.callCount(), 1)
+  assert.equal(element.parentNode, container)
+  assert.equal(container.style.height, '')
+  assert.ok(!container.classList.contains('masonry-container'))
+})
+
+test('destroy during reveal registration cancels the returned frame', async t => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const pending = new Map()
+  t.mock.method(globalThis, 'requestAnimationFrame', callback => {
+    grid.destroy()
+    pending.set(0, callback)
+    return 0
+  })
+  t.mock.method(globalThis, 'cancelAnimationFrame', id => pending.delete(id))
+  const element = card('owned')
+  await grid.append([{ id: 'one', element, height: 60 }])
+  assert.equal(pending.size, 0)
+  assert.equal(element.parentNode, container)
+})
