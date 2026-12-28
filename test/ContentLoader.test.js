@@ -315,3 +315,32 @@ test('a late timer callback cannot restart a canceled long wait', async t => {
   wake()
   assert.equal(timers.size, 0)
 })
+
+test('cancellation during media registration stops setup before the next listener', async t => {
+  const loader = new ContentLoader()
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  const add = image.addEventListener.bind(image)
+  const registered = []
+  t.mock.method(image, 'addEventListener', (...args) => {
+    registered.push(args[0])
+    add(...args)
+    loader.cancelAll()
+  })
+  const count = trackListeners(image, t)
+  await loader.waitForContent(image)
+  assert.deepEqual(registered, ['load'])
+  assert.equal(count(), 0)
+})
+
+test('cancellation while obtaining the font set does not read readiness after disposal', async () => {
+  const loader = new ContentLoader()
+  const ownerDocument = document.implementation.createHTMLDocument('card')
+  Object.defineProperty(ownerDocument, 'fonts', {
+    get() {
+      loader.cancelAll()
+      return { get ready() { throw new Error('font set already disposed') } }
+    },
+  })
+  await loader.waitForContent(ownerDocument.createElement('article'))
+})

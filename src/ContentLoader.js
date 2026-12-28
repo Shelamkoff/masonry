@@ -59,6 +59,7 @@ export class ContentLoader {
 
       if (signal.aborted) return
       const fonts = element.ownerDocument.fonts
+      if (signal.aborted) return
       if (fonts) {
         pendingMedia.push(Promise.resolve(fonts.ready).then(() => undefined))
       }
@@ -129,9 +130,9 @@ export class ContentLoader {
       try {
         for (const eventName of eventNames) {
           target.addEventListener(eventName, done, { once: true })
+          if (signal.aborted) return done()
         }
-        if (signal.aborted) done()
-        else signal.addEventListener('abort', done, { once: true })
+        signal.addEventListener('abort', done, { once: true })
       } catch {
         done()
       }
