@@ -322,6 +322,14 @@ export class Masonry {
       }
 
       const layoutItems = created.map(entry => entry.layoutItem)
+      // Finish fallible observer setup before publishing a layout or changing
+      // the container height and scroll sentinel for this batch.
+      for (const item of layoutItems) {
+        if (item.data.height === undefined || this.#autoSpanWrappers.has(item.wrapper)) {
+          this.#resizeObserver.observe(item.wrapper, { box: 'border-box' })
+        }
+        this.#assertActive()
+      }
       for (const item of layoutItems) {
         this.#items.push(item)
         this.#wrapperItems.set(item.wrapper, item)
@@ -333,9 +341,6 @@ export class Masonry {
       for (const item of layoutItems) {
         if (!this.#ownedWrappers.has(item.wrapper)) continue
         item.wrapper.style.visibility = ''
-        if (item.data.height === undefined || this.#autoSpanWrappers.has(item.wrapper)) {
-          this.#resizeObserver.observe(item.wrapper, { box: 'border-box' })
-        }
       }
       this.#scheduleReveal(
         layoutItems,

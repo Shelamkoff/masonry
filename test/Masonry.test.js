@@ -708,3 +708,25 @@ for (const conflict of ['id', 'element']) {
     }
   })
 }
+
+test('failed wrapper observation does not publish or leave a layout for the rejected batch', async t => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const item = card('retry')
+  const layouts = []
+  try {
+    await grid.append([{ id: 'existing', element: card('existing'), height: 40, colSpan: 1 }])
+    grid.on('layout:complete', event => layouts.push(event.containerHeight))
+    const observe = t.mock.method(FakeResizeObserver.prototype, 'observe', () => { throw new Error('observe failed') })
+    await assert.rejects(grid.append([{ id: 'retry', element: item, height: 100 }]), /observe failed/)
+    assert.equal(container.style.height, '40px')
+    assert.deepEqual(layouts, [])
+    assert.deepEqual(grid.getItems().map(entry => entry.id), ['existing'])
+    observe.mock.restore()
+    await grid.append([{ id: 'retry', element: item, height: 100 }])
+    assert.equal(layouts.length, 1)
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})
