@@ -591,6 +591,17 @@ export class Masonry {
     })
 
     this.#validateElementPlacement(normalized)
+    // Getters on later items can queue another append while we normalize.
+    // Check the entire batch before reserving anything for this operation.
+    this.#assertActive()
+    for (const { id, element } of normalized) {
+      if (this.#reservedIds.has(id)) {
+        throw new Error(`Masonry item id "${id}" is already in use`)
+      }
+      if (this.#reservedElements.has(element)) {
+        throw new Error(`Masonry item "${id}" reuses an element that is already in use`)
+      }
+    }
     for (const item of normalized) {
       this.#reservedIds.add(item.id)
       this.#reservedElements.add(item.element)

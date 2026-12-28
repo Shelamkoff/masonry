@@ -677,3 +677,34 @@ test('a queued container resize lays out only surviving cards and cannot revive 
     assert.equal(container.style.height, '')
   } finally { grid.destroy(); container.remove() }
 })
+
+for (const conflict of ['id', 'element']) {
+  test('a reentrant append cannot claim an earlier ' + conflict + ' twice', async () => {
+    const { container } = createContainer()
+    const grid = new Masonry(container, { columnWidth: 200, gap: 10 })
+    const first = { id: 'first', element: card('first'), height: 40 }
+    let nested
+    const second = {
+      id: 'second', element: card('second'),
+      get height() {
+        nested = grid.append([{
+          id: conflict === 'id' ? first.id : 'nested',
+          element: conflict === 'element' ? first.element : card('nested'),
+          height: 30,
+        }])
+        return 50
+      },
+    }
+    try {
+      assert.throws(() => grid.append([first, second]), /already in use/)
+      await nested
+      assert.equal(grid.getItems().length, 1)
+      await grid.append([{ id: 'second', element: second.element, height: 60 }])
+      assert.equal(grid.getItems().length, 2)
+    } finally {
+      await nested
+      grid.destroy()
+      container.remove()
+    }
+  })
+}
