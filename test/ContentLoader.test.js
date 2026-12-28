@@ -295,3 +295,23 @@ test('a timeout above the native timer limit still waits for the image and remai
   await pending
   assert.equal(settled, true)
 })
+
+test('a late timer callback cannot restart a canceled long wait', async t => {
+  const timers = new Map()
+  let next = 0
+  t.mock.method(globalThis, 'setTimeout', callback => {
+    timers.set(++next, callback)
+    return next
+  })
+  t.mock.method(globalThis, 'clearTimeout', id => timers.delete(id))
+  const loader = new ContentLoader({ timeout: 2_147_483_648 })
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  const pending = loader.waitForContent(image)
+  const [wake] = timers.values()
+  loader.cancelAll()
+  await pending
+  assert.equal(timers.size, 0)
+  wake()
+  assert.equal(timers.size, 0)
+})

@@ -70,6 +70,7 @@ export class ContentLoader {
         // A larger delay overflows native timers and fires almost immediately.
         const deadline = this.#timeout > MAX_TIMEOUT_MS ? performance.now() + this.#timeout : 0
         const schedule = remaining => {
+          if (signal.aborted) return
           if (remaining <= MAX_TIMEOUT_MS) {
             timer = setTimeout(resolve, remaining)
           } else {
