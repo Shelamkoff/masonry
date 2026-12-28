@@ -38,18 +38,22 @@ export class ContentLoader {
       const pendingMedia = []
       const images = this.#collect(element, 'img')
       for (const image of images) {
+        if (signal.aborted) return
         if (!image.complete) {
           pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal))
         }
       }
 
+      if (signal.aborted) return
       const videos = this.#collect(element, 'video')
       for (const video of videos) {
+        if (signal.aborted) return
         if (video.readyState < video.HAVE_METADATA && !video.error) {
           pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal))
         }
       }
 
+      if (signal.aborted) return
       const fonts = element.ownerDocument.fonts
       if (fonts) {
         pendingMedia.push(Promise.resolve(fonts.ready).then(() => undefined))
@@ -82,10 +86,12 @@ export class ContentLoader {
   }
 
   cancelAll() {
-    for (const controller of this.#pending) {
+    // Cleanup can synchronously start another wait. Only abort this batch.
+    const pending = this.#pending
+    this.#pending = new Set()
+    for (const controller of pending) {
       controller.abort()
     }
-    this.#pending.clear()
   }
 
   #collect(element, selector) {

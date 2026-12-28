@@ -281,6 +281,8 @@ export class Masonry {
       }
 
       await Promise.all(created.map(({ data }) => {
+        // A media getter on a previous card may already have cancelled the batch.
+        if (this.#destroyed) return
         const needsSpan = data.colSpan === undefined
           && this.#options.autoColSpan
           && this.#options.layoutMode !== 'column'

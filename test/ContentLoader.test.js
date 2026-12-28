@@ -232,3 +232,44 @@ test('partial media listener setup is rolled back when registration throws', asy
   await loader.waitForContent(image)
   assert.equal(count(), 0)
 })
+
+test('cancelAll leaves a fresh wait started during listener cleanup active', async t => {
+  const loader = new ContentLoader({ timeout: 1000 })
+  t.after(() => loader.cancelAll())
+  const first = document.createElement('img')
+  const next = document.createElement('img')
+  for (const image of [first, next]) Object.defineProperty(image, 'complete', { value: false })
+  const count = trackListeners(next, t)
+  const remove = first.removeEventListener.bind(first)
+  let restarted
+  t.mock.method(first, 'removeEventListener', (...args) => {
+    remove(...args)
+    restarted ??= loader.waitForContent(next)
+  })
+
+  const pending = loader.waitForContent(first)
+  loader.cancelAll()
+  await pending
+  assert.equal(count(), 2)
+  next.dispatchEvent(new dom.window.Event('load'))
+  await restarted
+  assert.equal(count(), 0)
+})
+
+test('cancellation stops inspecting remaining media and fonts in the same card', async () => {
+  const loader = new ContentLoader()
+  const ownerDocument = document.implementation.createHTMLDocument('card')
+  const card = ownerDocument.createElement('article')
+  const first = ownerDocument.createElement('img')
+  const second = ownerDocument.createElement('img')
+  const video = ownerDocument.createElement('video')
+  card.append(first, second, video)
+  const inspected = []
+  Object.defineProperty(first, 'complete', { get() { loader.cancelAll(); return true } })
+  Object.defineProperty(second, 'complete', { get() { inspected.push('image'); return true } })
+  Object.defineProperty(video, 'readyState', { get() { inspected.push('video'); return 4 } })
+  Object.defineProperty(ownerDocument, 'fonts', { get() { inspected.push('fonts') } })
+
+  await loader.waitForContent(card)
+  assert.deepEqual(inspected, [])
+})

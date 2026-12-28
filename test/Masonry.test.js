@@ -837,3 +837,23 @@ test('destroy during reveal registration cancels the returned frame', async t =>
   assert.equal(pending.size, 0)
   assert.equal(element.parentNode, container)
 })
+
+test('destroy while inspecting media cancels the rest of the pending batch', async () => {
+  const { container } = createContainer()
+  const masonry = new Masonry(container, { columnWidth: 200, contentLoadTimeout: 100 })
+  const first = document.createElement('img')
+  const second = document.createElement('img')
+  const source = document.createElement('aside')
+  source.append(first, second)
+  let inspectedAfterDestroy = false
+  Object.defineProperty(first, 'complete', { get() { masonry.destroy(); return true } })
+  Object.defineProperty(second, 'complete', { get() { inspectedAfterDestroy = true; return false } })
+
+  await assert.rejects(masonry.append([
+    { id: 'first', element: first },
+    { id: 'second', element: second },
+  ]), /destroyed/)
+  assert.equal(inspectedAfterDestroy, false)
+  assert.deepEqual([...source.children], [first, second])
+  assert.equal(container.children.length, 0)
+})
