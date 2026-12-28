@@ -267,7 +267,6 @@ export class Masonry {
         const wrapper = this.#container.ownerDocument.createElement('div')
         wrapper.className = 'masonry-item'
         wrapper.dataset.masonryId = data.id
-        wrapper.dataset.masonryIndex = String(this.#items.length + created.length)
         wrapper.style.visibility = 'hidden'
         const initialSpan = this.#options.layoutMode === 'column'
           ? 1
@@ -333,6 +332,8 @@ export class Masonry {
         this.#assertActive()
       }
       for (const item of layoutItems) {
+        // Earlier cards can be removed while this batch waits for media.
+        item.wrapper.dataset.masonryIndex = String(this.#items.length)
         this.#items.push(item)
         this.#wrapperItems.set(item.wrapper, item)
       }

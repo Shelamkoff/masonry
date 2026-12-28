@@ -883,3 +883,25 @@ for (const keepFirst of [false, true]) {
     } finally { grid.destroy() }
   })
 }
+
+test('removing an earlier card during media loading keeps appended DOM indices contiguous', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  try {
+    await grid.append([{ id: 'old', element: card('old') }])
+    const pending = grid.append([
+      { id: 'photo', element: image },
+      { id: 'caption', element: card('caption') },
+    ])
+    await flush()
+    grid.remove('old')
+    image.dispatchEvent(new dom.window.Event('load'))
+    await pending
+
+    const wrappers = [...container.querySelectorAll('.masonry-item')]
+    assert.deepEqual(wrappers.map(node => node.dataset.masonryIndex), ['0', '1'])
+    assert.deepEqual(grid.getItems().map(item => item.id), ['photo', 'caption'])
+  } finally { grid.destroy() }
+})
