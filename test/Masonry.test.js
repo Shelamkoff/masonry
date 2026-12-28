@@ -730,3 +730,57 @@ test('failed wrapper observation does not publish or leave a layout for the reje
     container.remove()
   }
 })
+
+test('a disconnect failure still releases the remaining observers, cards and container styles', async () => {
+  const { container } = createContainer()
+  container.style.height = '24px'
+  const grid = new Masonry(container, { columnWidth: 200, loadMore: () => false })
+  const element = card('owned')
+  await grid.append([{ id: 'one', element, height: 60 }])
+  const [content, border] = FakeResizeObserver.instances.slice(-2)
+  const failure = new Error('disconnect failed')
+  border.disconnect = () => { throw failure }
+  assert.throws(() => grid.destroy(), error => error === failure)
+  assert.equal(content.disconnected, true)
+  assert.equal(container.querySelector('.masonry-sentinel'), null)
+  assert.equal(element.parentNode, container)
+  assert.equal(container.style.height, '24px')
+  assert.equal(container.classList.contains('masonry-container'), false)
+  assert.doesNotThrow(() => grid.destroy())
+})
+
+test('an unobserve failure cannot leave a removed card outside the item index', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200, gap: 0 })
+  const observer = FakeResizeObserver.instances.at(-1)
+  const element = card('first')
+  await grid.append([{ id: 'one', element, height: 60 }, { id: 'two', element: card('second'), height: 25 }])
+  const failure = new Error('unobserve failed')
+  observer.unobserve = () => { throw failure }
+  try {
+    assert.throws(() => grid.remove('one'), error => error === failure)
+    assert.equal(element.parentNode, null)
+    assert.equal(container.querySelectorAll('.masonry-item').length, 1)
+    assert.equal(container.style.height, '25px')
+    observer.unobserve = () => {}
+    await grid.append([{ id: 'one', element, height: 60 }])
+    assert.equal(container.querySelectorAll('.masonry-item').length, 2)
+  } finally { grid.destroy() }
+})
+
+test('a failed unobserve during rollback preserves the original error and restores all cards', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const observer = FakeResizeObserver.instances.at(-1)
+  const parent = document.createElement('div')
+  const first = card('first'), second = card('second')
+  parent.append(first, second)
+  const failure = new Error('observe failed')
+  observer.observe = () => { throw failure }
+  observer.unobserve = () => { throw new Error('unobserve failed') }
+  try {
+    await assert.rejects(grid.append([{ id: 'a', element: first }, { id: 'b', element: second }]), error => error === failure)
+    assert.deepEqual([...parent.children], [first, second])
+    assert.equal(container.querySelector('.masonry-item'), null)
+  } finally { grid.destroy() }
+})

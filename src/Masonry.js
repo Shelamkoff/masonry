@@ -195,8 +195,7 @@ export class Masonry {
       container.addEventListener('load', this.#mediaHandler, true)
       container.addEventListener('error', this.#mediaHandler, true)
     } catch (error) {
-      this.destroy()
-      throw error
+      try { this.destroy() } finally { throw error }
     }
   }
 
@@ -356,7 +355,8 @@ export class Masonry {
       }
       for (const entry of created) {
         this.#ownedWrappers.delete(entry.wrapper)
-        this.#resizeObserver.unobserve(entry.wrapper)
+        // Preserve the append failure and continue restoring the entire batch.
+        try { this.#resizeObserver.unobserve(entry.wrapper) } catch { /* rollback */ }
         this.#wrapperItems.delete(entry.wrapper)
       }
       this.#rollbackCreated(created)
@@ -378,13 +378,17 @@ export class Masonry {
     if (index === -1) return
     const [item] = this.#items.splice(index, 1)
     this.#ownedWrappers.delete(item.wrapper)
-    this.#resizeObserver.unobserve(item.wrapper)
-    this.#wrapperItems.delete(item.wrapper)
-    if (item.data.element.parentNode === item.wrapper) item.data.element.remove()
-    item.wrapper.remove()
-    if (this.#destroyed) return
-    this.#reindex()
-    this.layout()
+    try {
+      this.#resizeObserver.unobserve(item.wrapper)
+    } finally {
+      this.#wrapperItems.delete(item.wrapper)
+      if (item.data.element.parentNode === item.wrapper) item.data.element.remove()
+      item.wrapper.remove()
+      if (!this.#destroyed) {
+        this.#reindex()
+        this.layout()
+      }
+    }
   }
 
   layout() {
@@ -459,16 +463,22 @@ export class Masonry {
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
-    this.#resizeObserver?.disconnect()
-    this.#contentBoxObserver?.disconnect()
-    this.#infiniteScroll?.destroy()
-    this.#debouncedLayout?.cancel()
-    this.#contentLoader.cancelAll()
+    // Cleanup is one-shot. A throwing observer must not strand the other
+    // resources or prevent restoration of user-owned elements and styles.
+    const errors = []
+    const release = cleanup => {
+      try { cleanup() } catch (error) { errors.push(error) }
+    }
+    release(() => this.#resizeObserver?.disconnect())
+    release(() => this.#contentBoxObserver?.disconnect())
+    release(() => this.#infiniteScroll?.destroy())
+    release(() => this.#debouncedLayout?.cancel())
+    release(() => this.#contentLoader.cancelAll())
     this.#container.removeEventListener('click', this.#clickHandler)
     this.#container.removeEventListener('load', this.#mediaHandler, true)
     this.#container.removeEventListener('error', this.#mediaHandler, true)
 
-    for (const frame of this.#animationFrames) this.#frameSource.cancelAnimationFrame(frame)
+    for (const frame of this.#animationFrames) release(() => this.#frameSource.cancelAnimationFrame(frame))
     this.#animationFrames.clear()
 
     for (const item of this.#items) {
@@ -488,6 +498,8 @@ export class Masonry {
       this.#container.classList.remove('masonry-container')
     }
     this.#events.clear()
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) throw new AggregateError(errors, 'Masonry cleanup failed')
   }
 
   #normalizeOptions(options) {
