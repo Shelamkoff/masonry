@@ -204,3 +204,31 @@ test('HTML element validation rejects SVG nodes and forged DOM-shaped objects', 
     ownerDocument: { defaultView: { Element: { prototype: { matches: () => true } } } },
   }), TypeError)
 })
+
+test('cancellation while inspecting media does not install orphan listeners or wait for timeout', async t => {
+  const loader = new ContentLoader({ timeout: 500 })
+  const image = document.createElement('img')
+  const count = trackListeners(image, t)
+  Object.defineProperty(image, 'complete', { get() { loader.cancelAll(); return false } })
+
+  let settled = false
+  const pending = loader.waitForContent(image).then(() => { settled = true })
+  await setImmediate()
+  assert.equal(count(), 0)
+  assert.equal(settled, true)
+  await pending
+})
+
+test('partial media listener setup is rolled back when registration throws', async t => {
+  const loader = new ContentLoader({ timeout: 500 })
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  const add = image.addEventListener.bind(image)
+  t.mock.method(image, 'addEventListener', (name, listener, options) => {
+    add(name, listener, options)
+    if (name === 'error') throw new Error('registration failed')
+  })
+  const count = trackListeners(image, t)
+  await loader.waitForContent(image)
+  assert.equal(count(), 0)
+})

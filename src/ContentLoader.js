@@ -62,7 +62,8 @@ export class ContentLoader {
         timer = setTimeout(resolve, this.#timeout)
       })
       const aborted = new Promise(resolve => {
-        signal.addEventListener('abort', resolve, { once: true })
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', resolve, { once: true })
       })
 
       try {
@@ -102,10 +103,18 @@ export class ContentLoader {
         resolve()
       }
 
-      for (const eventName of eventNames) {
-        target.addEventListener(eventName, done, { once: true })
+      // A host hook may cancel the wait or throw after adding a listener.
+      // Media failures settle the wait, just like a native error event.
+      if (signal.aborted) return resolve()
+      try {
+        for (const eventName of eventNames) {
+          target.addEventListener(eventName, done, { once: true })
+        }
+        if (signal.aborted) done()
+        else signal.addEventListener('abort', done, { once: true })
+      } catch {
+        done()
       }
-      signal.addEventListener('abort', done, { once: true })
     })
   }
 }
