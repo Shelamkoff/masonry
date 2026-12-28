@@ -1,5 +1,7 @@
 import { isHTMLElement } from './utils.js'
 
+const MAX_TIMEOUT_MS = 2_147_483_647
+
 /**
  * Waits until images, video metadata, and web fonts are ready for measurement.
  */
@@ -65,7 +67,16 @@ export class ContentLoader {
 
       let timer
       const timeout = new Promise(resolve => {
-        timer = setTimeout(resolve, this.#timeout)
+        // A larger delay overflows native timers and fires almost immediately.
+        const deadline = this.#timeout > MAX_TIMEOUT_MS ? performance.now() + this.#timeout : 0
+        const schedule = remaining => {
+          if (remaining <= MAX_TIMEOUT_MS) {
+            timer = setTimeout(resolve, remaining)
+          } else {
+            timer = setTimeout(() => schedule(Math.max(0, deadline - performance.now())), MAX_TIMEOUT_MS)
+          }
+        }
+        schedule(this.#timeout)
       })
       const aborted = new Promise(resolve => {
         if (signal.aborted) resolve()

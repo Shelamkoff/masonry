@@ -281,3 +281,17 @@ test('cancelling while reading video readiness skips further metadata checks', a
   Object.defineProperty(video, 'error', { get() { throw new Error('disposed video') } })
   await loader.waitForContent(video)
 })
+
+test('a timeout above the native timer limit still waits for the image and remains cancellable', async () => {
+  const loader = new ContentLoader({ timeout: 2_147_483_648 })
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  let settled = false
+  const pending = loader.waitForContent(image).then(() => { settled = true })
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(settled, false)
+  } finally { loader.cancelAll() }
+  await pending
+  assert.equal(settled, true)
+})

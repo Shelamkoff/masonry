@@ -225,8 +225,10 @@ export class Masonry {
    */
   append(items) {
     this.#assertActive()
+    // A previous batch may still be waiting for media when loadMore starts.
+    const generation = this.#loadGeneration
     const batch = this.#reserveItems(items)
-    const operation = this.#appendQueue.then(() => this.#doAppend(batch))
+    const operation = this.#appendQueue.then(() => this.#doAppend(batch, generation))
     this.#appendQueue = operation.catch(() => undefined)
 
     return operation.finally(() => {
@@ -237,7 +239,7 @@ export class Masonry {
     })
   }
 
-  async #doAppend(batch) {
+  async #doAppend(batch, loadGeneration) {
     this.#assertActive()
     if (batch.length === 0) return
     this.#validateElementPlacement(batch)
@@ -314,7 +316,7 @@ export class Masonry {
         entry.layoutItem = {
           data,
           wrapper,
-          loadGeneration: this.#loadGeneration,
+          loadGeneration,
           x: 0,
           y: 0,
           renderedWidth: width,

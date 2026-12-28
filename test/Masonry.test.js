@@ -905,3 +905,28 @@ test('removing an earlier card during media loading keeps appended DOM indices c
     assert.deepEqual(grid.getItems().map(item => item.id), ['photo', 'caption'])
   } finally { grid.destroy() }
 })
+
+test('a pending append from before loadMore cannot rearm an empty page', async t => {
+  const { container } = createContainer()
+  const frames = []
+  t.mock.method(globalThis, 'requestAnimationFrame', callback => frames.push(callback))
+  t.mock.method(globalThis, 'cancelAnimationFrame', () => {})
+  let calls = 0
+  const grid = new Masonry(container, { columnWidth: 200, loadMore() { calls++; return true } })
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  try {
+    const observer = FakeIntersectionObserver.instances.at(-1)
+    const reobserve = t.mock.method(observer, 'observe')
+    const previous = grid.append([{ id: 'existing', element: image }])
+    await flush()
+    observer.intersect()
+    image.dispatchEvent(new dom.window.Event('load'))
+    await previous
+    await flush()
+    for (const run of frames) run()
+    assert.equal(calls, 1)
+    assert.equal(grid.getItems()[0].id, 'existing')
+    assert.equal(reobserve.mock.callCount(), 0)
+  } finally { grid.destroy() }
+})
