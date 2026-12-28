@@ -148,7 +148,8 @@ export class Masonry {
             if (!this.#destroyed && shouldContinue !== false && this.#items.at(-1)?.loadGeneration === generation) {
               // Reobserve after the dependency has released its in-flight guard.
               this.#scheduleFrame(() => {
-                if (generation !== this.#loadGeneration) return
+                // A windowed feed may prune the whole page before this frame.
+                if (generation !== this.#loadGeneration || this.#items.at(-1)?.loadGeneration !== generation) return
                 this.#infiniteScroll.setLoading(true)
                 this.#infiniteScroll.setLoading(false)
               })

@@ -857,3 +857,29 @@ test('destroy while inspecting media cancels the rest of the pending batch', asy
   assert.deepEqual([...source.children], [first, second])
   assert.equal(container.children.length, 0)
 })
+
+for (const keepFirst of [false, true]) {
+  test(`rearm at frame time requires a remaining item from the page (keep first: ${keepFirst})`, async t => {
+    const { container } = createContainer()
+    const frames = []
+    t.mock.method(globalThis, 'requestAnimationFrame', callback => frames.push(callback))
+    t.mock.method(globalThis, 'cancelAnimationFrame', () => {})
+    const grid = new Masonry(container, {
+      columnWidth: 200,
+      async loadMore() {
+        await grid.append(['first', 'last'].map(id => ({ id, element: card(id), height: 20, colSpan: 1 })))
+        return true
+      },
+    })
+    try {
+      const observer = FakeIntersectionObserver.instances.at(-1)
+      const reobserve = t.mock.method(observer, 'observe')
+      observer.intersect()
+      await flush()
+      grid.remove('last')
+      if (!keepFirst) grid.remove('first')
+      for (const run of frames) run()
+      assert.equal(reobserve.mock.callCount(), keepFirst ? 1 : 0)
+    } finally { grid.destroy() }
+  })
+}
