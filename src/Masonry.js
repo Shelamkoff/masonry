@@ -4,6 +4,8 @@ import { ContentLoader } from './ContentLoader.js'
 import { LayoutEngine } from './LayoutEngine.js'
 import { debounce, getColumnCount as calculateColumnCount, isHTMLElement } from './utils.js'
 
+// A card or one of its descendants can have the same class as a wrapper.
+const WRAPPER_SELECTOR = '.masonry-container > .masonry-item'
 const LAYOUT_MODES = new Set(['masonry', 'row', 'column'])
 const DEFAULTS = {
   layoutMode: 'masonry',
@@ -166,7 +168,7 @@ export class Masonry {
 
       this.#clickHandler = event => {
         if (event.target?.nodeType !== 1) return
-        const wrapper = event.target.closest('.masonry-item')
+        const wrapper = event.target.closest(WRAPPER_SELECTOR)
         if (
           !wrapper
           || wrapper.parentElement !== this.#container
@@ -186,7 +188,7 @@ export class Masonry {
       container.addEventListener('click', this.#clickHandler)
       this.#mediaHandler = event => {
         if (event.target?.nodeType !== 1) return
-        const wrapper = event.target.closest('.masonry-item')
+        const wrapper = event.target.closest(WRAPPER_SELECTOR)
         const item = this.#wrapperItems.get(wrapper)
         if (!item || !this.#ownedWrappers.has(wrapper) || !this.#autoSpanWrappers.has(wrapper)) return
         if (item.data.colSpan !== this.#detectColSpan(

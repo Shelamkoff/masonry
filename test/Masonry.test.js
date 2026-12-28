@@ -930,3 +930,40 @@ test('a pending append from before loadMore cannot rearm an empty page', async t
     assert.equal(reobserve.mock.callCount(), 0)
   } finally { grid.destroy() }
 })
+
+test('a card with the wrapper class still routes clicks to its grid', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const element = card('click me')
+  element.className = 'masonry-item'
+  try {
+    await grid.append([{ id: 'card', element, height: 100 }])
+    const clicks = []
+    grid.on('item:click', ({ item }) => clicks.push(item.id))
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    assert.deepEqual(clicks, ['card'])
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})
+
+test('a late image with the wrapper class still updates its card span', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10 })
+  const element = card('photo')
+  const image = document.createElement('img')
+  image.className = 'masonry-item'
+  element.append(image)
+  try {
+    await grid.append([{ id: 'photo', element, height: 100 }])
+    assert.equal(grid.getItems()[0].colSpan, 1)
+    Object.defineProperty(image, 'naturalWidth', { value: 600 })
+    image.dispatchEvent(new dom.window.Event('load'))
+    await new Promise(resolve => setTimeout(resolve, 130))
+    assert.equal(grid.getItems()[0].colSpan, 3)
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})
