@@ -273,3 +273,11 @@ test('cancellation stops inspecting remaining media and fonts in the same card',
   await loader.waitForContent(card)
   assert.deepEqual(inspected, [])
 })
+
+test('cancelling while reading video readiness skips further metadata checks', async () => {
+  const loader = new ContentLoader()
+  const video = document.createElement('video')
+  Object.defineProperty(video, 'readyState', { get() { loader.cancelAll(); return 0 } })
+  Object.defineProperty(video, 'error', { get() { throw new Error('disposed video') } })
+  await loader.waitForContent(video)
+})

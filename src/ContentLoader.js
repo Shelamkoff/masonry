@@ -48,7 +48,9 @@ export class ContentLoader {
       const videos = this.#collect(element, 'video')
       for (const video of videos) {
         if (signal.aborted) return
-        if (video.readyState < video.HAVE_METADATA && !video.error) {
+        const readyState = video.readyState
+        if (signal.aborted) return
+        if (readyState < video.HAVE_METADATA && !video.error) {
           pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal))
         }
       }
