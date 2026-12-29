@@ -187,7 +187,9 @@ export class Masonry {
       container.addEventListener('click', this.#clickCaptureHandler, true)
       container.addEventListener('click', this.#clickHandler)
       this.#mediaHandler = event => {
-        const item = this.#eventItem(event)
+        // Unlike clicks, light-DOM media also contributes to an enclosing
+        // item's natural-width measurement, even inside another grid.
+        const item = this.#eventItem(event, { exclusive: false })
         if (!item || !this.#autoSpanWrappers.has(item.wrapper)) return
         if (item.data.colSpan !== this.#detectColSpan(
           item.data.element, this.#options.columnWidth, this.getColumnCount(),
@@ -200,13 +202,18 @@ export class Masonry {
     }
   }
 
-  #eventItem(event) {
+  #eventItem(event, { exclusive = true } = {}) {
     // Use the native dispatch path rather than the retargeted target or
     // live parent chain. The latter can change during an earlier handler.
     for (const node of event.composedPath()) {
       if (node === this.#container) break
       if (!gridWrappers.has(node)) continue
-      if (node.parentElement !== this.#container || !this.#ownedWrappers.has(node)) return
+      if (node.parentElement !== this.#container || !this.#ownedWrappers.has(node)) {
+        // Clicks belong only to their innermost grid. Media measurements
+        // may also include descendants of the active enclosing wrapper.
+        if (exclusive) return
+        continue
+      }
       return this.#wrapperItems.get(node)
     }
   }

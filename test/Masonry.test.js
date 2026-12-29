@@ -728,6 +728,56 @@ test('late image loading updates automatic spans even when its displayed height 
   masonry.destroy()
 })
 
+test('late media in a nested grid updates an enclosing auto span without sharing clicks', async () => {
+  const { container } = createContainer(600)
+  const outer = new Masonry(container, { columnWidth: 200, gap: 0, contentLoadTimeout: 0 })
+  const host = card('outer')
+  const nestedContainer = document.createElement('section')
+  nestedContainer.getBoundingClientRect = () => ({ width: 200 })
+  host.append(nestedContainer)
+  let inner
+  try {
+    await outer.append([{ id: 'outer', element: host, height: 100 }])
+    inner = new Masonry(nestedContainer, { columnWidth: 100, gap: 0, autoColSpan: false })
+    const image = document.createElement('img')
+    let naturalWidth = 0
+    Object.defineProperty(image, 'naturalWidth', { get: () => naturalWidth })
+    await inner.append([{ id: 'inner', element: image, height: 20, colSpan: 1 }])
+    assert.equal(outer.getItems()[0].colSpan, 1)
+    const clicks = []
+    outer.on('item:click', ({ item }) => clicks.push(item.id))
+    inner.on('item:click', ({ item }) => clicks.push(item.id))
+    image.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    assert.deepEqual(clicks, ['inner'])
+
+    naturalWidth = 600
+    image.dispatchEvent(new dom.window.Event('load'))
+    await new Promise(resolve => setTimeout(resolve, 130))
+    assert.equal(outer.getItems()[0].colSpan, 3)
+    assert.equal(host.parentElement.style.width, '600px')
+    assert.equal(inner.getItems()[0].colSpan, 1)
+
+    naturalWidth = 0
+    image.dispatchEvent(new dom.window.Event('error'))
+    await new Promise(resolve => setTimeout(resolve, 130))
+    assert.equal(outer.getItems()[0].colSpan, 1)
+    assert.equal(host.parentElement.style.width, '200px')
+    assert.equal(inner.getItems()[0].colSpan, 1)
+
+    inner.remove('inner')
+    let lateLayouts = 0
+    outer.on('layout:complete', () => lateLayouts++)
+    naturalWidth = 600
+    image.dispatchEvent(new dom.window.Event('load'))
+    await new Promise(resolve => setTimeout(resolve, 130))
+    assert.equal(lateLayouts, 0, 'detached nested content cannot trigger its previous outer grid')
+  } finally {
+    inner?.destroy()
+    outer.destroy()
+    container.remove()
+  }
+})
+
 test('relayout reports the new column count once and leaves independent listeners intact', async () => {
   const { container, setWidth } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0, fadeInDuration: 0 })

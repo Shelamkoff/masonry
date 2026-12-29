@@ -541,6 +541,87 @@ for (const name of names) {
       })
     })
 
+    for (const explicit of [false, true]) test(`late nested media ${explicit ? 'preserves an explicit' : 'updates an automatic'} outer span`, async () => {
+      await check(async page => {
+        await page.evaluate(async explicit => {
+          const container = document.createElement('section')
+          container.style.width = '600px'
+          document.body.append(container)
+          const host = document.createElement('article')
+          host.style.cssText = 'height:100px;overflow:hidden'
+          const nestedContainer = document.createElement('div')
+          nestedContainer.style.cssText = 'width:100%;height:50px'
+          host.append(nestedContainer)
+          const outer = new Masonry(container, { columnWidth: 200, gap: 0, contentLoadTimeout: 0, transitionDuration: 0, fadeInDuration: 0 })
+          await outer.append([{ id: 'outer', element: host, height: 100, ...(explicit ? { colSpan: 1 } : {}) }])
+          const inner = new Masonry(nestedContainer, { columnWidth: 100, gap: 0, autoColSpan: false, transitionDuration: 0, fadeInDuration: 0 })
+          const image = document.createElement('img')
+          image.style.cssText = 'display:block;width:100%;height:20px'
+          await inner.append([{ id: 'inner', element: image, height: 20, colSpan: 1 }])
+          const clicks = []
+          outer.on('item:click', ({ item }) => clicks.push(item.id))
+          inner.on('item:click', ({ item }) => clicks.push(item.id))
+          image.click()
+          globalThis.mediaGrid = { outer, inner, image, host, container, clicks }
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        }, explicit)
+        const read = () => page.evaluate(() => {
+          const { outer, inner, host, image, clicks } = mediaGrid
+          return { outer: outer.getItems()[0].colSpan, inner: inner.getItems()[0].colSpan,
+            width: host.parentElement.getBoundingClientRect().width, height: host.parentElement.getBoundingClientRect().height,
+            naturalWidth: image.naturalWidth, clicks }
+        })
+        try {
+          assert.deepEqual(await read(), { outer: 1, inner: 1, width: 200, height: 100, naturalWidth: 0, clicks: ['inner'] })
+          await page.evaluate(async () => {
+            const { image } = mediaGrid
+            const loaded = new Promise((resolve, reject) => {
+              image.addEventListener('load', resolve, { once: true })
+              image.addEventListener('error', reject, { once: true })
+            })
+            image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="20"><rect width="600" height="20" fill="navy"/></svg>')
+            await loaded
+          })
+          if (explicit) await page.waitForTimeout(250)
+          else await page.waitForFunction(() => mediaGrid.outer.getItems()[0].colSpan === 3, null, { timeout: 3_000 })
+          assert.deepEqual(await read(), { outer: explicit ? 1 : 3, inner: 1, width: explicit ? 200 : 600, height: 100, naturalWidth: 600, clicks: ['inner'] })
+          await page.evaluate(async () => {
+            const { image } = mediaGrid
+            const failed = new Promise(resolve => image.addEventListener('error', resolve, { once: true }))
+            image.src = 'data:image/png;base64,invalid'
+            await failed
+          })
+          if (explicit) await page.waitForTimeout(250)
+          else await page.waitForFunction(() => mediaGrid.outer.getItems()[0].colSpan === 1, null, { timeout: 3_000 })
+          assert.deepEqual(await read(), { outer: 1, inner: 1, width: 200, height: 100, naturalWidth: 0, clicks: ['inner'] })
+          await page.evaluate(async () => {
+            const { inner, outer, image } = mediaGrid
+            inner.remove('inner')
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            mediaGrid.lateLayouts = 0
+            outer.on('layout:complete', () => mediaGrid.lateLayouts++)
+            const loaded = new Promise((resolve, reject) => {
+              image.addEventListener('load', resolve, { once: true })
+              image.addEventListener('error', reject, { once: true })
+            })
+            image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="20"><rect width="600" height="20" fill="red"/></svg>')
+            await loaded
+          })
+          await page.waitForTimeout(250)
+          assert.deepEqual(await page.evaluate(() => ({ span: mediaGrid.outer.getItems()[0].colSpan,
+            innerItems: mediaGrid.inner.getItems().length, lateLayouts: mediaGrid.lateLayouts,
+            naturalWidth: mediaGrid.image.naturalWidth })), { span: 1, innerItems: 0, lateLayouts: 0, naturalWidth: 600 })
+        } finally {
+          await page.evaluate(() => {
+            mediaGrid.inner.destroy()
+            mediaGrid.outer.destroy()
+            mediaGrid.container.remove()
+            delete globalThis.mediaGrid
+          })
+        }
+      })
+    })
+
     test('CSS transforms do not change the number or CSS width of columns', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {
