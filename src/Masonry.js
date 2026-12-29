@@ -761,6 +761,15 @@ export class Masonry {
       : 0
     const cssWidth = Number.parseFloat(style.width)
     const layoutWidth = clientWidth || container.getBoundingClientRect().width
+    const verticalBorder = pixels('borderTopWidth') + pixels('borderBottomWidth')
+    const scrollableX = style.overflowX === 'auto' || style.overflowX === 'scroll'
+    const offsetHeight = scrollableX ? container.offsetHeight : 0
+    // CSS height includes the horizontal scrollbar gutter in both box models.
+    // The difference between the untransformed DOM dimensions measures the
+    // reserved space (zero for overlay scrollbars or an invisible container).
+    const scrollbarHeight = offsetHeight > 0
+      ? Math.max(0, offsetHeight - container.clientHeight - Math.round(verticalBorder))
+      : 0
     // Resolved content-box widths already exclude the scrollbar gutter.
     const width = layoutWidth > 0
       ? Number.isFinite(cssWidth)
@@ -771,7 +780,7 @@ export class Masonry {
       width: Math.max(0, width),
       left,
       top,
-      heightExtra: borderBox ? top + bottom + pixels('borderTopWidth') + pixels('borderBottomWidth') : 0,
+      heightExtra: (borderBox ? top + bottom + verticalBorder : 0) + scrollbarHeight,
     }
   }
 

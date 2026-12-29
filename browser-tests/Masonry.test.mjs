@@ -59,6 +59,7 @@ for (const name of names) {
   if (!browsers[name]) throw new Error(`Unknown browser: ${name}`)
   describe(name, () => {
     let browser
+    let launchOptions
 
     before(async () => {
       const options = { headless: true }
@@ -80,13 +81,14 @@ for (const name of names) {
           LD_LIBRARY_PATH: process.env.MASONRY_WEBKIT_LIBRARY_PATH ?? process.env.LD_LIBRARY_PATH ?? '',
         }
       }
+      launchOptions = options
       browser = await browsers[name].launch(options)
       console.log(`Browser under test: ${name} ${browser.version()}`)
     })
     after(async () => { await browser?.close() })
 
-    async function check(run) {
-      const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+    async function check(run, instance = browser) {
+      const page = await instance.newPage({ viewport: { width: 1100, height: 800 } })
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
       try {
@@ -624,6 +626,128 @@ for (const name of names) {
         }
       })
     })
+
+    async function checkHorizontalExtent(instance, requireGutter) {
+      await check(async page => {
+        const results = await page.evaluate(async () => {
+          const style = document.createElement('style')
+          style.textContent = '.test-horizontal-gutter::-webkit-scrollbar { height: 13px; width: 17px }'
+          document.head.append(style)
+          const results = []
+          try {
+            for (const direction of ['ltr', 'rtl']) {
+              for (const sizing of ['content-box', 'border-box']) {
+                for (const scale of [1, 1.25]) {
+                  const container = document.createElement('section')
+                  container.classList.add('test-horizontal-gutter')
+                  container.style.cssText = `width:320.5px;box-sizing:${sizing};direction:${direction};overflow-x:scroll;overflow-y:hidden;padding:3px 11px 4px 7px;border:solid black;border-width:2px 3px 3px 4px;transform:scale(${scale});transform-origin:top left`
+                  document.body.append(container)
+                  const marker = document.createElement('div')
+                  marker.style.cssText = 'display:block;width:100%;height:0;padding:0;margin:0;border:0;box-sizing:border-box'
+                  container.append(marker)
+                  const grid = new Masonry(container, {
+                    columnWidth: 400, gap: 7, autoColSpan: false, transitionDuration: 0, fadeInDuration: 0,
+                  })
+                  let layouts = 0, reportedHeight
+                  grid.on('layout:complete', event => { layouts++; reportedHeight = event.containerHeight })
+                  const cards = [64, 37].map(height => {
+                    const element = document.createElement('article')
+                    element.style.height = height + 'px'
+                    return element
+                  })
+                  const snapshot = () => {
+                    const bounds = container.getBoundingClientRect()
+                    const card = cards[1].parentElement.getBoundingClientRect()
+                    const reference = marker.getBoundingClientRect()
+                    const clipBottom = container.clientTop + container.clientHeight
+                    return {
+                      gutter: container.offsetHeight - container.clientHeight - 5,
+                      clientHeight: container.clientHeight, scrollHeight: container.scrollHeight,
+                      styleHeight: Number.parseFloat(container.style.height), reportedHeight, layouts,
+                      bottomPadding: clipBottom - (card.bottom - bounds.top) / scale,
+                      leftError: (card.left - reference.left) / scale,
+                      rightError: (card.right - reference.right) / scale,
+                    }
+                  }
+                  try {
+                    await grid.append(cards.map((element, index) => ({ id: String(index), element, height: [64, 37][index] })))
+                    // Let the initial native observer notifications settle before changing overflow.
+                    await new Promise(resolve => setTimeout(resolve, 200))
+                    const initial = snapshot()
+                    grid.layout()
+                    const repeated = snapshot()
+                    container.style.display = 'none'
+                    grid.layout()
+                    const hiddenStyle = Number.parseFloat(container.style.height)
+                    container.style.display = ''
+                    grid.layout()
+                    const restored = snapshot()
+
+                    container.style.overflowX = 'hidden'
+                    grid.layout()
+                    const noGutter = snapshot()
+                    container.style.overflowX = 'scroll'
+                    grid.layout()
+                    const again = snapshot()
+                    await new Promise(resolve => setTimeout(resolve, 200))
+
+                    const beforeToggle = layouts
+                    container.style.overflowX = 'hidden'
+                    if (again.gutter > 0) {
+                      const deadline = performance.now() + 2000
+                      while (layouts === beforeToggle && performance.now() < deadline) {
+                        await new Promise(resolve => setTimeout(resolve, 50))
+                      }
+                    }
+                    const automatic = snapshot()
+                    results.push({ direction, sizing, scale, initial, repeated, restored, noGutter,
+                      again, automatic, hiddenStyle, beforeToggle })
+                  } finally {
+                    grid.destroy()
+                    container.remove()
+                  }
+                }
+              }
+            }
+          } finally { style.remove() }
+          return results
+        })
+        for (const result of results) {
+          if (requireGutter) assert.ok(result.initial.gutter > 0, 'Expected a native non-overlay horizontal scrollbar: ' + JSON.stringify(result))
+          for (const frame of [result.initial, result.repeated, result.restored, result.noGutter, result.again, result.automatic]) {
+            assert.equal(frame.reportedHeight, 108, JSON.stringify(result))
+            assert.equal(frame.styleHeight, 108 + (result.sizing === 'border-box' ? 12 : 0) + frame.gutter, JSON.stringify(result))
+            assert.equal(frame.clientHeight, 115, JSON.stringify(result))
+            assert.equal(frame.scrollHeight, frame.clientHeight, JSON.stringify(result))
+            assert.ok(Math.abs(frame.bottomPadding - 4) < 0.04, JSON.stringify(result))
+            assert.ok(Math.abs(frame.leftError) < 0.04 && Math.abs(frame.rightError) < 0.04, JSON.stringify(result))
+          }
+          assert.equal(result.hiddenStyle, result.initial.styleHeight, JSON.stringify(result))
+          assert.equal(result.noGutter.gutter, 0, JSON.stringify(result))
+          assert.equal(result.automatic.gutter, 0, JSON.stringify(result))
+          if (result.again.gutter > 0) assert.ok(result.automatic.layouts > result.beforeToggle, JSON.stringify(result))
+        }
+        console.log('Horizontal container gutters:', JSON.stringify(results.map(({ direction, sizing, scale, initial, noGutter }) =>
+          ({ direction, sizing, scale, gutter: initial.gutter, styleHeight: initial.styleHeight, noGutterHeight: noGutter.styleHeight }))))
+      }, instance)
+    }
+
+    test('container height fits cards with and without a horizontal scrollbar', () =>
+      checkHorizontalExtent(browser, false))
+
+    if (name === 'chromium') {
+      test('container height reserves a real non-overlay horizontal scrollbar', async () => {
+        // Chromium's default headless arguments hide scrollbars. This independent
+        // browser makes the native scrollbar consume layout space on purpose.
+        const instance = await browsers[name].launch({
+          ...launchOptions,
+          ignoreDefaultArgs: ['--hide-scrollbars'],
+          args: [...(launchOptions.args ?? []), '--disable-features=OverlayScrollbar'],
+        })
+        try { await checkHorizontalExtent(instance, true) }
+        finally { await instance.close() }
+      })
+    }
 
     for (const mode of ['light', 'open', 'closed']) test(`nested grids own composed clicks in ${mode} DOM without stopping native propagation`, async () => {
       await check(async page => {
