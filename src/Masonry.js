@@ -123,7 +123,7 @@ export class Masonry {
           const item = this.#wrapperItems.get(entry.target)
           if (!item || !this.#ownedWrappers.has(item.wrapper)) continue
           if (
-            (item.data.height === undefined && item.wrapper.offsetHeight !== item.renderedHeight)
+            (item.data.height === undefined && this.#measureItemHeight(item.wrapper) !== item.renderedHeight)
             || (this.#autoSpanWrappers.has(item.wrapper) && item.data.colSpan !== this.#detectColSpan(
               item.data.element, this.#options.columnWidth, this.getColumnCount(),
             ))
@@ -446,7 +446,7 @@ export class Masonry {
     let needsSecondPass = false
     for (const item of first.items) {
       if (item.data.height === undefined) {
-        const measured = item.wrapper.offsetHeight
+        const measured = this.#measureItemHeight(item.wrapper)
         if (revision !== this.#layoutRevision) return
         if (measured !== item.renderedHeight) {
           item.renderedHeight = measured
@@ -694,6 +694,31 @@ export class Masonry {
     )
     if (maxNaturalWidth <= columnWidth) return 1
     return Math.max(1, Math.min(Math.round(maxNaturalWidth / columnWidth), columnCount))
+  }
+
+  #measureItemHeight(wrapper) {
+    // offsetHeight is untransformed but rounds fractional layout sizes. The
+    // resolved CSS height is in layout pixels even under ancestor scaling.
+    const rounded = wrapper.offsetHeight
+    const style = wrapper.ownerDocument.defaultView?.getComputedStyle(wrapper)
+    const pixels = value => typeof value === 'string' && value.endsWith('px')
+      ? Number.parseFloat(value) : NaN
+    const height = pixels(style?.height)
+    if (!Number.isFinite(height) || (!rounded && !wrapper.getClientRects().length)) return rounded
+    if (style.boxSizing === 'border-box') return height
+    if (style.boxSizing !== 'content-box') return rounded
+
+    const padding = pixels(style.paddingTop) + pixels(style.paddingBottom)
+    const border = pixels(style.borderTopWidth) + pixels(style.borderBottomWidth)
+    if (!Number.isFinite(padding) || !Number.isFinite(border)) return rounded
+    const base = height + padding + border
+    // A non-overlay horizontal scrollbar reduces the resolved content
+    // height. clientHeight excludes it, while offsetHeight includes it.
+    const gutter = style.overflowX === 'auto' || style.overflowX === 'scroll'
+      ? Math.max(0, Math.min(rounded - Math.round(base),
+        rounded - wrapper.clientHeight - Math.round(border)))
+      : 0
+    return base + gutter
   }
 
   #measureContainer() {

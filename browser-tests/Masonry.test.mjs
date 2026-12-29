@@ -239,6 +239,118 @@ for (const name of names) {
       })
     })
 
+    test('fractional measured card heights avoid overlap and trigger relayout without integer changes', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const container = document.createElement('section')
+          container.style.width = '200px'
+          document.body.appendChild(container)
+          const grid = new Masonry(container, {
+            columnWidth: 200, gap: 0, autoColSpan: false, transitionDuration: 0, fadeInDuration: 0,
+          })
+          const first = document.createElement('article')
+          const second = document.createElement('article')
+          first.style.height = '10.2px'
+          second.style.height = '20.4px'
+          let layouts = 0
+          grid.on('layout:complete', () => layouts++)
+          const snapshot = () => {
+            const a = first.parentElement.getBoundingClientRect()
+            const b = second.parentElement.getBoundingClientRect()
+            return { firstHeight: a.height, secondHeight: b.height, offset: b.top - a.top,
+              extent: container.getBoundingClientRect().height, roundedHeight: first.parentElement.offsetHeight,
+              layouts }
+          }
+          try {
+            await grid.append([{ id: 'a', element: first }, { id: 'b', element: second }])
+            await new Promise(resolve => setTimeout(resolve, 220))
+            const initial = snapshot()
+            first.style.height = '10.4px'
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const updated = snapshot()
+            // A visible subpixel box can also have zero offsetHeight.
+            first.style.height = '.2px'
+            grid.layout()
+            return { initial, updated, tiny: snapshot() }
+          } finally {
+            grid.destroy()
+            container.remove()
+          }
+        })
+        assert.equal(result.initial.roundedHeight, result.updated.roundedHeight)
+        assert.ok(result.updated.firstHeight > result.initial.firstHeight, JSON.stringify(result))
+        assert.equal(result.tiny.roundedHeight, 0)
+        assert.ok(result.tiny.firstHeight > 0, JSON.stringify(result))
+        for (const frame of [result.initial, result.updated, result.tiny]) {
+          assert.ok(Math.abs(frame.offset - frame.firstHeight) < 0.04, JSON.stringify(result))
+          assert.ok(Math.abs(frame.extent - frame.firstHeight - frame.secondHeight) < 0.04, JSON.stringify(result))
+        }
+        assert.ok(result.updated.layouts > result.initial.layouts, JSON.stringify(result))
+      })
+    })
+
+    test('fractional border-box measurement respects scale, padding, scrollbars and hidden boxes', async () => {
+      await check(async page => {
+        const results = await page.evaluate(async () => {
+          const results = []
+          for (const boxSizing of ['content-box', 'border-box']) {
+            const container = document.createElement('section')
+            container.style.cssText = 'width:200px;transform:scale(1.25,1.5);transform-origin:top left'
+            document.body.appendChild(container)
+            const grid = new Masonry(container, {
+              columnWidth: 200, gap: 0, autoColSpan: false, transitionDuration: 0, fadeInDuration: 0,
+            })
+            const first = document.createElement('article')
+            const second = document.createElement('article')
+            first.style.cssText = 'width:400px;height:10.2px'
+            second.style.cssText = 'width:400px;height:20.4px'
+            try {
+              await grid.append([{ id: 'a', element: first }, { id: 'b', element: second }])
+              const a = first.parentElement, b = second.parentElement
+              for (const wrapper of [a, b]) {
+                wrapper.style.boxSizing = boxSizing
+                wrapper.style.padding = '.3px 0 .4px'
+                wrapper.style.border = 'solid black'
+                wrapper.style.borderWidth = '1px 0'
+                wrapper.style.overflowX = 'scroll'
+                wrapper.style.overflowY = 'hidden'
+              }
+              grid.layout()
+              const aBox = a.getBoundingClientRect(), bBox = b.getBoundingClientRect()
+              const initial = {
+                firstHeight: aBox.height / 1.5, secondHeight: bBox.height / 1.5,
+                offset: (bBox.top - aBox.top) / 1.5,
+                extent: container.getBoundingClientRect().height / 1.5,
+                scrollbar: a.offsetHeight - a.clientHeight - 2,
+              }
+              // A box with an explicit CSS height but no rendered geometry still measures zero.
+              a.style.height = '10.2px'
+              a.style.display = 'none'
+              grid.layout()
+              const hidden = {
+                firstHeight: a.getBoundingClientRect().height,
+                offset: (b.getBoundingClientRect().top - container.getBoundingClientRect().top) / 1.5,
+                extent: container.getBoundingClientRect().height / 1.5,
+              }
+              results.push({ boxSizing, initial, hidden })
+            } finally {
+              grid.destroy()
+              container.remove()
+            }
+          }
+          return results
+        })
+        for (const result of results) {
+          const { initial, hidden } = result
+          assert.ok(Math.abs(initial.offset - initial.firstHeight) < 0.05, JSON.stringify(result))
+          assert.ok(Math.abs(initial.extent - initial.firstHeight - initial.secondHeight) < 0.05, JSON.stringify(result))
+          assert.equal(hidden.firstHeight, 0)
+          assert.ok(Math.abs(hidden.offset) < 0.05, JSON.stringify(result))
+          assert.ok(Math.abs(hidden.extent - initial.secondHeight) < 0.05, JSON.stringify(result))
+        }
+      })
+    })
+
     test('container resize remeasures wrapped text and recalculates columns', async () => {
       await check(async page => {
         await page.evaluate(async () => {
