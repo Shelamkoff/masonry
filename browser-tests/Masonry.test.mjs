@@ -625,6 +625,103 @@ for (const name of names) {
       })
     })
 
+    for (const mode of ['light', 'open', 'closed']) test(`nested grids own composed clicks in ${mode} DOM without stopping native propagation`, async () => {
+      await check(async page => {
+        const positions = await page.evaluate(async mode => {
+          const ancestor = document.body.appendChild(document.createElement('div'))
+          const container = ancestor.appendChild(document.createElement('section'))
+          container.style.cssText = 'width:620px'
+          const grid = new Masonry(container, { columnWidth: 620, gap: 0, transitionDuration: 0, fadeInDuration: 0 })
+          const host = document.createElement('article')
+          const root = mode === 'light' ? host : host.attachShadow({ mode })
+          if (mode !== 'light') {
+            const style = document.createElement('style')
+            style.textContent = '.masonry-container{position:relative;width:100%}.masonry-item{position:absolute;top:0;left:0}'
+            root.append(style)
+          }
+          const innerContainer = root.appendChild(document.createElement('section'))
+          innerContainer.style.width = '400px'
+          const direct = root.appendChild(document.createElement('button'))
+          direct.textContent = 'Outer'
+          await grid.append([{ id: 'outer', element: host, height: 120, colSpan: 1 }])
+          const inner = new Masonry(innerContainer, { columnWidth: 400, gap: 0, transitionDuration: 0, fadeInDuration: 0 })
+          const button = document.createElement('button')
+          button.textContent = 'Inner'
+          await inner.append([{ id: 'inner', element: button, height: 40, colSpan: 1 }])
+          const events = []
+          const native = []
+          let destroyOnClick = false
+          let reenterOnClick = false
+          grid.on('item:click', ({ item }) => events.push(item.id))
+          inner.on('item:click', ({ item }) => {
+            events.push(item.id)
+            if (reenterOnClick) direct.click()
+            if (destroyOnClick) inner.destroy()
+          })
+          ancestor.addEventListener('click', event => native.push(event.isTrusted))
+          globalThis.nestedMasonry = {
+            events, native, button, direct, grid, inner, ancestor,
+            destroyNext: () => { destroyOnClick = true },
+            reenterNext: () => { reenterOnClick = true },
+            finishReentry: () => { reenterOnClick = false },
+          }
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const center = element => {
+            const rect = element.getBoundingClientRect()
+            return [rect.left + rect.width / 2, rect.top + rect.height / 2]
+          }
+          return { inner: center(button), outer: center(direct) }
+        }, mode)
+        try {
+          // Trusted pointer input through the actual native hit-testing path.
+          await page.mouse.click(...positions.inner)
+          await page.mouse.click(...positions.outer)
+          assert.deepEqual(await page.evaluate(() => [nestedMasonry.events, nestedMasonry.native]), [
+            ['inner', 'outer'], [true, true],
+          ], mode)
+          const synthetic = await page.evaluate(() => {
+            const { events, native, button, direct } = nestedMasonry
+            events.length = native.length = 0
+            const event = new MouseEvent('click', { bubbles: true, composed: true })
+            button.dispatchEvent(event)
+            direct.dispatchEvent(event)
+            button.dispatchEvent(event)
+            return { events: [...events], native: [...native] }
+          })
+          assert.deepEqual(synthetic, { events: ['inner', 'outer', 'inner'], native: [false, false, false] }, mode)
+          // A separate native click dispatched from the inner handler is
+          // independent of the still-bubbling claimed click.
+          await page.evaluate(() => {
+            nestedMasonry.events.length = nestedMasonry.native.length = 0
+            nestedMasonry.reenterNext()
+            nestedMasonry.button.click()
+            nestedMasonry.finishReentry()
+          })
+          assert.deepEqual(await page.evaluate(() => [nestedMasonry.events, nestedMasonry.native]), [
+            ['inner', 'outer'], [false, false],
+          ], mode)
+          // Destroy the inner grid synchronously in its own callback. Its
+          // already-owned native click must not become an outer item click.
+          await page.evaluate(() => {
+            nestedMasonry.events.length = nestedMasonry.native.length = 0
+            nestedMasonry.destroyNext()
+            nestedMasonry.button.click()
+            nestedMasonry.direct.click()
+          })
+          assert.deepEqual(await page.evaluate(() => [nestedMasonry.events, nestedMasonry.native]), [
+            ['inner', 'outer'], [false, false],
+          ], mode)
+        } finally {
+          await page.evaluate(() => {
+            nestedMasonry.inner.destroy()
+            nestedMasonry.grid.destroy()
+            nestedMasonry.ancestor.remove()
+            delete globalThis.nestedMasonry
+          })
+        }
+      })
+    })
+
     test('infinite loading continues while successful short pages leave the sentinel visible', async () => {
       await check(async page => {
         await page.evaluate(() => {

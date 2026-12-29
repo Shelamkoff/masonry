@@ -934,7 +934,7 @@ test('a rejected reveal restores the layout and scroll sentinel for the survivin
   } finally { grid.destroy() }
 })
 
-test('a failed DOM listener removal still releases cards, frame callbacks and styles', async t => {
+for (const capture of [false, true]) test(`a failed ${capture ? 'capture' : 'bubble'} listener removal still releases cards, frame callbacks and styles`, async t => {
   const { container } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200 })
   const element = card('owned')
@@ -945,11 +945,12 @@ test('a failed DOM listener removal still releases cards, frame callbacks and st
   const removed = []
   container.removeEventListener = (name, ...args) => {
     remove(name, ...args)
-    removed.push(name)
-    if (name === 'click') throw failure
+    removed.push([name, args[1] === true])
+    // A failed capture or bubble removal must not strand the other handler.
+    if (name === 'click' && (args[1] === true) === capture) throw failure
   }
   assert.throws(() => grid.destroy(), error => error === failure)
-  assert.deepEqual(removed, ['click', 'load', 'error'])
+  assert.deepEqual(removed, [['click', true], ['click', false], ['load', true], ['error', true]])
   assert.equal(cancel.mock.callCount(), 1)
   assert.equal(element.parentNode, container)
   assert.equal(container.style.height, '')

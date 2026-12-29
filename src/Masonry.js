@@ -6,6 +6,10 @@ import { debounce, getColumnCount as calculateColumnCount, isHTMLElement } from 
 
 // Real nested grids own their events. User content can reuse any CSS class.
 const gridWrappers = new WeakSet()
+// An outer listener cannot see a closed shadow root's internal event path.
+// The first grid to emit the item event claims this native click. Capture
+// resets the claim on each dispatch, including synchronous Event reuse.
+const claimedGridClicks = new WeakSet()
 const LAYOUT_MODES = new Set(['masonry', 'row', 'column'])
 const DEFAULTS = {
   layoutMode: 'masonry',
@@ -39,6 +43,7 @@ export class Masonry {
   #containerMetrics
   #destroyed = false
   #clickHandler
+  #clickCaptureHandler
   #mediaHandler
   #appendQueue = Promise.resolve()
   #reservedIds = new Set()
@@ -167,18 +172,22 @@ export class Masonry {
         )
       }
 
+      this.#clickCaptureHandler = event => claimedGridClicks.delete(event)
       this.#clickHandler = event => {
-        const item = this.#eventItem(event.target)
+        if (claimedGridClicks.has(event)) return
+        const item = this.#eventItem(event)
         if (!item) return
+        claimedGridClicks.add(event)
         this.emit('item:click', {
           item: { ...item.data },
           index: this.#items.indexOf(item),
           event,
         })
       }
+      container.addEventListener('click', this.#clickCaptureHandler, true)
       container.addEventListener('click', this.#clickHandler)
       this.#mediaHandler = event => {
-        const item = this.#eventItem(event.target)
+        const item = this.#eventItem(event)
         if (!item || !this.#autoSpanWrappers.has(item.wrapper)) return
         if (item.data.colSpan !== this.#detectColSpan(
           item.data.element, this.#options.columnWidth, this.getColumnCount(),
@@ -191,8 +200,11 @@ export class Masonry {
     }
   }
 
-  #eventItem(target) {
-    for (let node = target; node && node !== this.#container; node = node.parentElement) {
+  #eventItem(event) {
+    // Use the native dispatch path rather than the retargeted target or
+    // live parent chain. The latter can change during an earlier handler.
+    for (const node of event.composedPath()) {
+      if (node === this.#container) break
       if (!gridWrappers.has(node)) continue
       if (node.parentElement !== this.#container || !this.#ownedWrappers.has(node)) return
       return this.#wrapperItems.get(node)
@@ -515,6 +527,7 @@ export class Masonry {
     release(() => this.#infiniteScroll?.destroy())
     release(() => this.#debouncedLayout?.cancel())
     release(() => this.#contentLoader.cancelAll())
+    release(() => this.#container.removeEventListener('click', this.#clickCaptureHandler, true))
     release(() => this.#container.removeEventListener('click', this.#clickHandler))
     release(() => this.#container.removeEventListener('load', this.#mediaHandler, true))
     release(() => this.#container.removeEventListener('error', this.#mediaHandler, true))
