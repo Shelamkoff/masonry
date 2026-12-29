@@ -1383,3 +1383,170 @@ for (const scenario of ['same-span', 'explicit-span', 'fixed-height', 'exhausted
     container.remove()
   }
 })
+
+// Model an engine that selects a width-dependent font only when layout is
+// actually read, even after the wrapper's CSS width has been assigned.
+function observePendingFontLayout(container, grid, observe) {
+  const prototype = dom.window.HTMLElement.prototype
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'offsetHeight')
+  Object.defineProperty(prototype, 'offsetHeight', {
+    ...descriptor,
+    get() {
+      if (this.parentElement === container && this.classList.contains('masonry-item') && grid.getItems().length === 0) {
+        observe(this)
+      }
+      return Reflect.apply(descriptor.get, this, [])
+    },
+  })
+  return () => Object.defineProperty(prototype, 'offsetHeight', descriptor)
+}
+
+function fontSpanImage(naturalWidth = 240) {
+  const image = document.createElement('img')
+  Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: naturalWidth } })
+  return image
+}
+
+test('font activation reads only changed measured spans after every final width is assigned', async () => {
+  const { container } = createContainer(320)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 60_000 })
+  const items = [
+    { id: 'wide-a', element: fontSpanImage() },
+    { id: 'wide-b', element: fontSpanImage() },
+    { id: 'same', element: fontSpanImage(100) },
+    { id: 'explicit', element: fontSpanImage(), colSpan: 2 },
+    { id: 'fixed', element: fontSpanImage(), height: 50 },
+  ]
+  let finishFont
+  const font = new Promise(resolve => { finishFont = resolve })
+  const preReads = []
+  const restore = observePendingFontLayout(container, grid, wrapper => preReads.push({
+    id: wrapper.dataset.masonryId,
+    widths: [...container.querySelectorAll('.masonry-item')].map(element => element.style.width),
+  }))
+  const readyReads = []
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      readyReads.push(preReads.map(read => read.id))
+      return preReads.length ? font : Promise.resolve()
+    },
+  } })
+  let settled = false
+  const layouts = []
+  grid.on('layout:complete', event => layouts.push(event))
+  const operation = grid.append(items).then(() => { settled = true })
+  try {
+    await flush()
+    const widths = ['210px', '210px', '100px', '210px', '210px']
+    assert.deepEqual(preReads, [{ id: 'wide-a', widths }, { id: 'wide-b', widths }])
+    assert.deepEqual(readyReads, [[], [], [], [], [], ['wide-a', 'wide-b']])
+    assert.equal(settled, false, 'the newly activated font must own the prepublication wait')
+    assert.deepEqual(grid.getItems(), [])
+    assert.deepEqual(layouts, [])
+    finishFont()
+    await operation
+    assert.equal(settled, true)
+    assert.deepEqual(grid.getItems().map(item => item.id), items.map(item => item.id))
+    assert.equal(layouts.length, 1)
+  } finally {
+    finishFont()
+    restore()
+    await operation
+    grid.destroy()
+    delete document.fonts
+    container.remove()
+  }
+})
+
+for (const outcome of ['destroy', 'move-current', 'move-next', 'move-unchanged']) test(`font activation stops safely when its layout read causes ${outcome}`, async () => {
+  const { container } = createContainer(320)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 60_000 })
+  const origin = document.createElement('aside')
+  const destination = document.createElement('aside')
+  document.body.append(origin, destination)
+  const items = [
+    { id: 'wide-a', element: fontSpanImage() },
+    { id: 'wide-b', element: fontSpanImage() },
+    { id: 'same', element: fontSpanImage(100) },
+  ]
+  origin.append(...items.map(item => item.element))
+  let fontReads = 0
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() { fontReads++; return Promise.resolve() },
+  } })
+  const movedIndex = { 'move-current': 0, 'move-next': 1, 'move-unchanged': 2 }[outcome]
+  const preReads = []
+  const restore = observePendingFontLayout(container, grid, wrapper => {
+    preReads.push(wrapper.dataset.masonryId)
+    if (preReads.length !== 1) return
+    if (outcome === 'destroy') grid.destroy()
+    else destination.append(items[movedIndex].element)
+  })
+  const layouts = []
+  grid.on('layout:complete', event => layouts.push(event))
+  const operation = grid.append(items).catch(error => error)
+  const queued = grid.append([{ id: 'queued', element: card('later'), height: 25, colSpan: 1 }]).catch(error => error)
+  try {
+    const failure = await operation
+    assert.match(failure?.message ?? '', outcome === 'destroy' ? /destroyed/ : /moved out of its wrapper/)
+    assert.deepEqual(preReads, outcome === 'move-unchanged' ? ['wide-a', 'wide-b'] : ['wide-a'])
+    assert.equal(fontReads, 3, 'a retired append may not obtain another font readiness promise')
+    if (outcome === 'destroy') {
+      assert.match((await queued).message, /destroyed/)
+      assert.deepEqual(layouts, [])
+      assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+    } else {
+      assert.equal(await queued, undefined)
+      assert.deepEqual(grid.getItems().map(item => item.id), ['queued'])
+      assert.equal(layouts.length, 1, 'only the later successful batch publishes')
+    }
+    for (const [index, item] of items.entries()) {
+      assert.equal(item.element.parentElement, index === movedIndex ? destination : origin)
+    }
+  } finally {
+    restore()
+    grid.destroy()
+    await Promise.all([operation, queued])
+    delete document.fonts
+    origin.remove()
+    destination.remove()
+    container.remove()
+  }
+})
+
+for (const exhausted of [false, true]) test(`font activation ${exhausted ? 'can exhaust' : 'reduces'} the remaining original timeout`, async t => {
+  const { container } = createContainer(320)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 1000 })
+  const image = fontSpanImage()
+  let now = 100
+  let reads = 0
+  t.mock.method(performance, 'now', () => now)
+  const scheduled = []
+  const actualSetTimeout = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    scheduled.push(ms)
+    return actualSetTimeout(callback, 0, ...args)
+  })
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      if (++reads === 1) { now = 800; return Promise.resolve() }
+      return new Promise(() => {})
+    },
+  } })
+  let activations = 0
+  const restore = observePendingFontLayout(container, grid, () => { activations++; now = exhausted ? 1100 : 950 })
+  try {
+    await grid.append([{ id: 'media', element: image }])
+    assert.equal(activations, 1)
+    assert.equal(reads, exhausted ? 1 : 2)
+    assert.equal(scheduled.filter(ms => ms === 1000).length, 1)
+    assert.equal(scheduled.includes(300), false, 'readback time must count against the original deadline')
+    assert.equal(scheduled.includes(150), !exhausted)
+    assert.equal(image.parentElement.style.width, '210px')
+  } finally {
+    restore()
+    grid.destroy()
+    delete document.fonts
+    container.remove()
+  }
+})

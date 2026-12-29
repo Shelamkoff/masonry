@@ -314,12 +314,16 @@ export class Masonry {
       }))
       this.#assertActive()
 
-      let fontSelectionChanged = false
-      for (const entry of created) {
-        const { data, wrapper } = entry
-        if (data.element.parentNode !== wrapper || wrapper.parentNode !== this.#container) {
+      const assertPendingEntry = ({ data, wrapper }) => {
+        this.#assertActive()
+        if (!this.#ownedWrappers.has(wrapper) || data.element.parentNode !== wrapper || wrapper.parentNode !== this.#container) {
           throw new Error('Masonry item was moved out of its wrapper while appending')
         }
+      }
+      const changedFontEntries = []
+      for (const entry of created) {
+        const { data, wrapper } = entry
+        assertPendingEntry(entry)
 
         if (data.colSpan === undefined) {
           if (this.#options.autoColSpan && this.#options.layoutMode !== 'column') {
@@ -332,7 +336,7 @@ export class Masonry {
 
         const span = this.#options.layoutMode === 'column' ? 1 : Math.min(data.colSpan, columnCount)
         const width = span * actualWidth + (span - 1) * gap
-        if (data.height === undefined && span !== entry.initialSpan) fontSelectionChanged = true
+        if (data.height === undefined && span !== entry.initialSpan) changedFontEntries.push(entry)
         wrapper.style.width = `${width}px`
 
         entry.layoutItem = {
@@ -348,16 +352,24 @@ export class Masonry {
 
       // A width-dependent font (for example a container query) can first
       // become active after an image expands its card to the final span.
-      // Do not publish fallback metrics while that font is still loading,
-      // but never restart the original content wait or wait for media again.
-      const remaining = this.#options.contentLoadTimeout - (performance.now() - contentStarted)
-      if (fontSelectionChanged && remaining > 0) {
-        await this.#contentLoader.waitForFonts(this.#container, remaining)
-        this.#assertActive()
-        for (const { data, wrapper } of created) {
-          if (data.element.parentNode !== wrapper || wrapper.parentNode !== this.#container) {
-            throw new Error('Masonry item was moved out of its wrapper while appending')
-          }
+      // WebKit can retain the previous, fulfilled fonts.ready promise until
+      // layout is read. Activate the changed measured widths as one batch;
+      // discard these measurements and publish only after the font wait.
+      const remainingContentTime = () => this.#options.contentLoadTimeout - (performance.now() - contentStarted)
+      if (changedFontEntries.length > 0 && remainingContentTime() > 0) {
+        for (const entry of changedFontEntries) {
+          assertPendingEntry(entry)
+          if (remainingContentTime() <= 0) break
+          void entry.wrapper.offsetHeight
+          assertPendingEntry(entry)
+        }
+        for (const entry of created) assertPendingEntry(entry)
+        // Layout readback also consumes the original budget. Do not start a
+        // second full timeout or reacquire media readiness.
+        const remaining = remainingContentTime()
+        if (remaining > 0) {
+          await this.#contentLoader.waitForFonts(this.#container, remaining)
+          for (const entry of created) assertPendingEntry(entry)
         }
       }
 
