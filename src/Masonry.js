@@ -6,10 +6,12 @@ import { debounce, getColumnCount as calculateColumnCount, isHTMLElement } from 
 
 // Real nested grids own their events. User content can reuse any CSS class.
 const gridWrappers = new WeakSet()
-// An outer listener cannot see a closed shadow root's internal event path.
-// The first grid to emit the item event claims this native click. Capture
-// resets the claim on each dispatch, including synchronous Event reuse.
+// Capture the innermost mapped item before target handlers can retire it.
+// Closed roots hide that path from enclosing grids. Keep only lightweight
+// ownership tokens in the weak event map, never an item or grid reference.
+const capturedGridClicks = new WeakMap()
 const claimedGridClicks = new WeakSet()
+const clickContainers = new WeakMap()
 const LAYOUT_MODES = new Set(['masonry', 'row', 'column'])
 // Validate actual DOM ownership, including a supplied element in a shadow
 // tree. A shadow root's host is its owner, not a visual slot assignment.
@@ -49,7 +51,7 @@ export class Masonry {
   #events = new EventBus()
   #container
   #options
-  /** @type {Array<import('./types').LayoutItem & { loadGeneration: number }>} */
+  /** @type {Array<import('./types').LayoutItem & { loadGeneration: number, clickToken: object }>} */
   #items = []
   #layoutEngine = new LayoutEngine()
   #contentLoader
@@ -64,6 +66,7 @@ export class Masonry {
   #destroyed = false
   #clickHandler
   #clickCaptureHandler
+  #clickCaptureToken = {}
   #mediaHandler
   #appendQueue = Promise.resolve()
   #reservedIds = new Set()
@@ -192,11 +195,26 @@ export class Masonry {
         )
       }
 
-      this.#clickCaptureHandler = event => claimedGridClicks.delete(event)
+      const captureTokens = clickContainers.get(container) ?? new Set()
+      captureTokens.add(this.#clickCaptureToken)
+      clickContainers.set(container, captureTokens)
+      this.#clickCaptureHandler = event => {
+        const path = event.composedPath()
+        // Only the outermost grid's first capture resets this dispatch.
+        // An empty nested grid must not erase a real enclosing item claim.
+        if (captureTokens.values().next().value === this.#clickCaptureToken
+          && !path.slice(path.indexOf(container) + 1).some(node => clickContainers.has(node))) {
+          capturedGridClicks.delete(event)
+          claimedGridClicks.delete(event)
+        }
+        const item = this.#eventItem(event)
+        if (item) capturedGridClicks.set(event, item.clickToken)
+      }
       this.#clickHandler = event => {
         if (claimedGridClicks.has(event)) return
         const item = this.#eventItem(event)
-        if (!item) return
+        const owner = capturedGridClicks.get(event)
+        if (!item || owner !== item.clickToken) return
         claimedGridClicks.add(event)
         this.emit('item:click', {
           item: { ...item.data },
@@ -407,6 +425,7 @@ export class Masonry {
         data,
         wrapper,
         loadGeneration,
+        clickToken: {},
         x: 0,
         y: 0,
         renderedWidth: width,
@@ -602,6 +621,11 @@ export class Masonry {
     release(() => this.#infiniteScroll?.destroy())
     release(() => this.#debouncedLayout?.cancel())
     release(() => this.#contentLoader.cancelAll())
+    const captureTokens = clickContainers.get(this.#container)
+    if (captureTokens) {
+      captureTokens.delete(this.#clickCaptureToken)
+      if (captureTokens.size === 0) clickContainers.delete(this.#container)
+    }
     release(() => this.#container.removeEventListener('click', this.#clickCaptureHandler, true))
     release(() => this.#container.removeEventListener('click', this.#clickHandler))
     release(() => this.#container.removeEventListener('load', this.#mediaHandler, true))

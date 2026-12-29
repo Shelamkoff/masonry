@@ -1187,6 +1187,43 @@ test('a card with the wrapper class still routes clicks to its grid', async () =
   }
 })
 
+test('clicks retired before delegation do not become an enclosing item click', async () => {
+  for (const action of ['remove', 'destroy']) {
+    const { container } = createContainer()
+    const host = card('outer')
+    const innerContainer = host.appendChild(document.createElement('section'))
+    innerContainer.getBoundingClientRect = () => ({ width: 400 })
+    const direct = host.appendChild(document.createElement('button'))
+    const bare = innerContainer.appendChild(document.createElement('button'))
+    const outer = new Masonry(container, { columnWidth: 200 })
+    const inner = new Masonry(innerContainer, { columnWidth: 200 })
+    const item = card('inner')
+    const events = []
+    const native = []
+    try {
+      await outer.append([{ id: 'outer', element: host, height: 100 }])
+      await inner.append([{ id: 'inner', element: item, height: 20 }])
+      outer.on('item:click', ({ item }) => events.push(item.id))
+      inner.on('item:click', ({ item }) => events.push(item.id))
+      container.addEventListener('click', event => native.push(event))
+      const click = new MouseEvent('click', { bubbles: true, composed: true })
+      item.dispatchEvent(click)
+      bare.dispatchEvent(click)
+      assert.deepEqual(events, ['inner', 'outer'])
+      item.addEventListener('click', () => {
+        direct.click()
+        if (action === 'remove') inner.remove('inner')
+        else inner.destroy()
+      }, { once: true })
+      item.dispatchEvent(click)
+      assert.deepEqual(events, ['inner', 'outer', 'outer'], 'only the separate direct click is emitted')
+      direct.dispatchEvent(click)
+      assert.deepEqual(events, ['inner', 'outer', 'outer', 'outer'], 'a reused event gets a fresh owner')
+      assert.equal(native.length, 5)
+    } finally { inner.destroy(); outer.destroy(); container.remove() }
+  }
+})
+
 test('a late image with the wrapper class still updates its card span', async () => {
   const { container } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200, gap: 10 })

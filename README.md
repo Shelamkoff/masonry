@@ -154,7 +154,9 @@ successful append, it checks the sentinel again, allowing short pages to fill
 the viewport. A callback that adds no items does not cause an automatic retry loop.
 
 A click in a nested Masonry item belongs only to its innermost grid, including
-light and shadow DOM. Item events do not stop the native click from propagating.
+light and shadow DOM. If that item is retired before delegated handling,
+the click is not reassigned to an enclosing grid. Item events do not stop
+the native click from propagating.
 
 `on` and `once` return an unsubscribe function.
 

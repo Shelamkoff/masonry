@@ -1498,6 +1498,82 @@ for (const name of names) {
       })
     })
 
+    for (const mode of ['light', 'open', 'closed']) for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+      test(`a click retains its innermost owner when the target retires that item (${mode}, ${modulePath})`, async () => {
+        await check(async page => {
+          for (const action of ['remove', 'destroy', 'deep-remove']) {
+            const point = await page.evaluate(async ({ mode, modulePath, action }) => {
+              const { Masonry } = await import(modulePath)
+              const ancestor = document.body.appendChild(document.createElement('div'))
+              const container = ancestor.appendChild(document.createElement('section'))
+              container.style.width = '620px'
+              const options = { columnWidth: 400, gap: 0, transitionDuration: 0, fadeInDuration: 0 }
+              const outer = new Masonry(container, options)
+              const host = document.createElement('article')
+              const root = mode === 'light' ? host : host.attachShadow({ mode })
+              if (mode !== 'light') {
+                const style = document.createElement('style')
+                style.textContent = '.masonry-container{position:relative;width:100%}.masonry-item{position:absolute;top:0;left:0}'
+                root.append(style)
+              }
+              const innerContainer = root.appendChild(document.createElement('section'))
+              innerContainer.style.width = '400px'
+              const bare = innerContainer.appendChild(document.createElement('button'))
+              bare.textContent = 'Bare'; bare.style.cssText = 'position:absolute;top:65px;left:0'
+              const direct = root.appendChild(document.createElement('button'))
+              direct.textContent = 'Outer'; direct.style.cssText = 'position:absolute;top:100px;left:0'
+              await outer.append([{ id: 'outer', element: host, height: 160, colSpan: 1 }])
+              const inner = new Masonry(innerContainer, options)
+              const card = document.createElement('article')
+              const deepContainer = card.appendChild(document.createElement('section'))
+              deepContainer.style.width = '400px'
+              const button = deepContainer.appendChild(document.createElement('button'))
+              button.textContent = 'Inner'
+              await inner.append([{ id: 'inner', element: card, height: 40, colSpan: 1 }])
+              const deep = action === 'deep-remove' ? new Masonry(deepContainer, options) : null
+              const events = [], native = []
+              outer.on('item:click', ({ item }) => events.push(item.id))
+              inner.on('item:click', ({ item }) => events.push(item.id))
+              deep?.on('item:click', ({ item }) => events.push(item.id))
+              ancestor.addEventListener('click', event => native.push(event.isTrusted))
+              const reuse = new MouseEvent('click', { bubbles: true, composed: true })
+              button.dispatchEvent(reuse)
+              bare.dispatchEvent(reuse)
+              button.dispatchEvent(reuse)
+              const controls = [...events]
+              events.length = native.length = 0
+              button.addEventListener('click', () => {
+                // A separate reentrant click must not claim the original dispatch.
+                direct.click()
+                if (action === 'destroy') inner.destroy()
+                else inner.remove('inner')
+              }, { once: true })
+              globalThis.retiredClick = { events, native, controls, direct, reuse, outer, inner, deep, ancestor }
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+              const rect = button.getBoundingClientRect()
+              return [rect.left + rect.width / 2, rect.top + rect.height / 2]
+            }, { mode, modulePath, action })
+            try {
+              await page.mouse.click(...point)
+              const result = await page.evaluate(() => {
+                const fixture = retiredClick
+                const retired = [...fixture.events]
+                fixture.direct.dispatchEvent(fixture.reuse)
+                return { controls: fixture.controls, retired, subsequent: [...fixture.events], native: [...fixture.native] }
+              })
+              assert.deepEqual(result, { controls: ['inner', 'outer', 'inner'], retired: ['outer'],
+                subsequent: ['outer', 'outer'], native: [false, true, false] }, action)
+            } finally {
+              await page.evaluate(() => {
+                retiredClick.deep?.destroy(); retiredClick.inner.destroy(); retiredClick.outer.destroy()
+                retiredClick.ancestor.remove(); delete globalThis.retiredClick
+              })
+            }
+          }
+        })
+      })
+    }
+
     test('infinite loading continues while successful short pages leave the sentinel visible', async () => {
       await check(async page => {
         await page.evaluate(() => {
