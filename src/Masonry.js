@@ -14,9 +14,21 @@ const LAYOUT_MODES = new Set(['masonry', 'row', 'column'])
 // Validate actual DOM ownership, including a supplied element in a shadow
 // tree. A shadow root's host is its owner, not a visual slot assignment.
 function shadowIncludingParent(element) {
-  if (element.parentElement) return element.parentElement
+  const parent = element.parentElement
+  if (parent) return parent
   const root = element.getRootNode()
   return root?.nodeType === 11 ? root.host ?? null : null
+}
+
+// The native contains check handles light DOM without walking every parent.
+// Only a supplied node's own roots are followed across shadow boundaries.
+function shadowIncludingContains(ancestor, element) {
+  for (let node = element; node;) {
+    if (ancestor.contains(node)) return true
+    const root = node.getRootNode()
+    node = root?.nodeType === 11 ? root.host ?? null : null
+  }
+  return false
 }
 
 const DEFAULTS = {
@@ -290,8 +302,6 @@ export class Masonry {
     try {
       for (const data of batch) {
         this.#assertActive()
-        const originParent = data.element.parentNode
-        const originNextSibling = data.element.nextSibling
         const wrapper = this.#container.ownerDocument.createElement('div')
         wrapper.className = 'masonry-item'
         wrapper.dataset.masonryId = data.id
@@ -300,6 +310,15 @@ export class Masonry {
           ? 1
           : Math.min(data.colSpan ?? 1, columnCount)
         wrapper.style.width = `${initialSpan * actualWidth + (initialSpan - 1) * gap}px`
+        // Earlier custom element reactions or host preparation hooks can
+        // change a reserved card's ancestry. Check the current move against
+        // live ownership, and capture rollback coordinates only after those
+        // hooks have finished so we do not undo an application-owned move.
+        this.#assertActive()
+        this.#validatePlacementBeforeMove(data.element)
+        this.#assertActive()
+        const originParent = data.element.parentNode
+        const originNextSibling = data.element.nextSibling
         created.push({ data, wrapper, originParent, originNextSibling, initialSpan })
         this.#ownedWrappers.add(wrapper)
         gridWrappers.add(wrapper)
@@ -751,6 +770,41 @@ export class Masonry {
         if (elements.has(parent)) {
           throw new TypeError('Masonry items cannot contain nested item elements')
         }
+      }
+    }
+  }
+
+  #validatePlacementBeforeMove(element) {
+    if (shadowIncludingContains(element, this.#container)) {
+      throw new TypeError('Masonry items cannot be the container or its ancestors')
+    }
+    if (this.#ownedWrappers.has(element)) {
+      throw new TypeError('Masonry items cannot overlap managed wrappers')
+    }
+
+    // Validate only relationships involving this card, not all unrelated
+    // pairs in the batch again. The reverse check must include supplied
+    // elements in closed shadow trees as well as native light descendants.
+    const owns = node => this.#reservedElements.has(node)
+      || this.#items.some(item => item.data.element === node)
+    for (let parent = shadowIncludingParent(element); parent; parent = shadowIncludingParent(parent)) {
+      if (owns(parent)) throw new TypeError('Masonry items cannot contain nested item elements')
+    }
+    const containsItem = item => {
+      if (item === element) return false
+      // An item directly in a currently owned wrapper at the container
+      // cannot be below this candidate: wrapper/container ancestors were
+      // rejected above. Avoid traversing healthy existing cards on every move.
+      const wrapper = item.parentNode
+      if (wrapper?.parentNode === this.#container && this.#ownedWrappers.has(wrapper)) return false
+      return shadowIncludingContains(element, item)
+    }
+    for (const reserved of this.#reservedElements) {
+      if (containsItem(reserved)) throw new TypeError('Masonry items cannot contain nested item elements')
+    }
+    for (const { data } of this.#items) {
+      if (!this.#reservedElements.has(data.element) && containsItem(data.element)) {
+        throw new TypeError('Masonry items cannot contain nested item elements')
       }
     }
   }

@@ -266,6 +266,72 @@ for (const name of names) {
       })
     })
 
+
+    test('a custom element reaction cannot nest the next item and have the batch move it anyway', async () => {
+      await check(async page => {
+        const rows = await page.evaluate(async () => {
+          customElements.define('grid-preflight-card', class extends HTMLElement {
+            connectedCallback() {
+              if (this.parentElement?.classList.contains('masonry-item')) this.gridConnections = (this.gridConnections ?? 0) + 1
+              this.onConnect?.()
+            }
+            disconnectedCallback() { this.onDisconnect?.() }
+          })
+          const rows = []
+          const data = (id, element) => ({ id, element, height: 20, colSpan: 1 })
+          for (const mode of ['light', 'open', 'closed']) for (const direction of ['later-child', 'later-host', 'existing-host']) {
+            const container = document.body.appendChild(document.createElement('section'))
+            container.style.cssText = 'width:320px;height:7px;position:static'
+            const source = document.body.appendChild(document.createElement('section'))
+            const grid = new Masonry(container, { columnWidth: 100, gap: 0, autoColSpan: false })
+            const make = () => source.appendChild(document.createElement('grid-preflight-card'))
+            const trigger = make(), later = make()
+            const existing = direction === 'existing-host' ? make() : null
+            const host = direction === 'later-host' ? later : existing ?? trigger
+            const root = mode === 'light' ? host : host.attachShadow({ mode })
+            let fired = false
+            try {
+              if (existing) await grid.append([data('existing', existing)])
+              const react = () => {
+                if (fired) return
+                fired = true
+                root.appendChild(direction === 'later-host' ? trigger : later)
+              }
+              if (direction === 'later-host') trigger.onConnect = react
+              else trigger.onDisconnect = react
+              let error
+              try { await grid.append([data('trigger', trigger), data('later', later)]) }
+              catch (cause) { error = [cause.name, cause.message] }
+              const ids = grid.getItems().map(item => item.id)
+              const directLaterConnections = later.gridConnections ?? 0
+              const nested = (direction === 'later-host' ? trigger : later).parentNode === root
+              const triggerRestored = direction === 'later-host' ? trigger.parentNode === root : trigger.parentNode === source
+              const laterUnmoved = direction === 'later-host' ? later.parentNode === source : later.parentNode === root
+              const wrappers = container.querySelectorAll(':scope > .masonry-item').length
+              // The host's placement remains intact. Retry with intentionally
+              // disjoint cards after the rejected batch releases its reservations.
+              trigger.onConnect = trigger.onDisconnect = undefined
+              source.append(trigger, later)
+              const retry = error !== undefined
+              if (retry) await grid.append([data('trigger', trigger), data('later', later)])
+              rows.push({ mode, direction, fired, error, ids, directLaterConnections,
+                nested, triggerRestored, laterUnmoved, wrappers, retry,
+                final: grid.getItems().map(item => item.id) })
+            } finally { grid.destroy(); source.remove(); container.remove() }
+          }
+          return rows
+        })
+        for (const row of rows) {
+          const retained = row.direction === 'existing-host' ? ['existing'] : []
+          assert.deepEqual(row, { mode: row.mode, direction: row.direction, fired: true,
+            error: ['TypeError', 'Masonry items cannot contain nested item elements'],
+            ids: retained, directLaterConnections: 0, nested: true, triggerRestored: true,
+            laterUnmoved: true, wrappers: retained.length, retry: true,
+            final: [...retained, 'trigger', 'later'] }, row.mode + ' / ' + row.direction)
+        }
+      })
+    })
+
     test('container shadow-host ancestors reject without disconnecting the caller element', async () => {
       await check(async page => {
         const rows = await page.evaluate(async () => {

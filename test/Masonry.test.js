@@ -1581,3 +1581,131 @@ test('shadow-including validation rechecks queued items before moving their elem
     } finally { grid.destroy(); source.remove(); container.remove() }
   }
 })
+
+test('append rechecks a current card after host-observable wrapper preparation', async () => {
+  const { container } = createContainer()
+  const origin = document.body.appendChild(document.createElement('section'))
+  const host = card('host')
+  const root = host.attachShadow({ mode: 'closed' })
+  const child = origin.appendChild(card('child'))
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false })
+  const data = (id, element) => ({ id, element, height: 20, colSpan: 1 })
+  const create = document.createElement
+  try {
+    await grid.append([data('host', host)])
+    let prepared = false
+    document.createElement = function (name, ...args) {
+      const element = create.call(this, name, ...args)
+      if (name === 'div' && !prepared) {
+        prepared = true
+        root.appendChild(child)
+      }
+      return element
+    }
+    await assert.rejects(grid.append([data('child', child)]), /cannot contain nested item elements/)
+    assert.equal(prepared, true)
+    assert.equal(child.parentNode, root)
+    assert.deepEqual(grid.getItems().map(item => item.id), ['host'])
+    assert.equal(container.querySelectorAll(':scope > .masonry-item').length, 1)
+    document.createElement = create
+    origin.appendChild(child)
+    await grid.append([data('child', child)])
+    assert.deepEqual(grid.getItems().map(item => item.id), ['host', 'child'])
+  } finally { document.createElement = create; grid.destroy(); origin.remove(); container.remove() }
+})
+
+test('rollback preserves the card origin updated by a wrapper preparation callback', async () => {
+  const { container } = createContainer()
+  const original = document.body.appendChild(document.createElement('section'))
+  const destination = document.body.appendChild(document.createElement('section'))
+  const first = original.appendChild(card('first'))
+  const second = original.appendChild(card('second'))
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false })
+  const data = (id, element) => ({ id, element, height: 20, colSpan: 1 })
+  const create = document.createElement
+  const failure = new Error('Second wrapper unavailable')
+  let wrappers = 0
+  try {
+    document.createElement = function (name, ...args) {
+      if (name === 'div') {
+        wrappers++
+        if (wrappers === 1) destination.appendChild(first)
+        if (wrappers === 2) throw failure
+      }
+      return create.call(this, name, ...args)
+    }
+    await assert.rejects(grid.append([data('first', first), data('second', second)]), error => error === failure)
+    assert.equal(first.parentNode, destination)
+    assert.equal(second.parentNode, original)
+    assert.deepEqual(grid.getItems(), [])
+    assert.equal(container.querySelectorAll(':scope > .masonry-item').length, 0)
+    document.createElement = create
+    await grid.append([data('first', first), data('second', second)])
+    assert.deepEqual(grid.getItems().map(item => item.id), ['first', 'second'])
+  } finally { document.createElement = create; grid.destroy(); original.remove(); destination.remove(); container.remove() }
+})
+
+test('preflight still detects a managed wrapper moved into the current card during preparation', async () => {
+  const { container } = createContainer()
+  const origin = document.body.appendChild(document.createElement('section'))
+  const existing = card('existing')
+  const later = origin.appendChild(card('later'))
+  const root = later.attachShadow({ mode: 'closed' })
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false })
+  const data = (id, element) => ({ id, element, height: 20, colSpan: 1 })
+  const create = document.createElement
+  try {
+    await grid.append([data('existing', existing)])
+    const wrapper = existing.parentNode
+    let prepared = false
+    document.createElement = function (name, ...args) {
+      const element = create.call(this, name, ...args)
+      if (name === 'div' && !prepared) {
+        prepared = true
+        root.appendChild(wrapper)
+      }
+      return element
+    }
+    await assert.rejects(grid.append([data('later', later)]), /cannot contain nested item elements/)
+    assert.equal(existing.parentNode, wrapper)
+    assert.equal(wrapper.parentNode, root)
+    assert.equal(later.parentNode, origin)
+    assert.deepEqual(grid.getItems().map(item => item.id), ['existing'])
+    document.createElement = create
+    container.appendChild(wrapper)
+    await grid.append([data('later', later)])
+    assert.deepEqual(grid.getItems().map(item => item.id), ['existing', 'later'])
+  } finally { document.createElement = create; grid.destroy(); origin.remove(); container.remove() }
+})
+
+test('preflight detects a container moved into the current card during preparation', async () => {
+  const { container } = createContainer()
+  const origin = document.body.appendChild(document.createElement('section'))
+  const host = origin.appendChild(card('host'))
+  const root = host.attachShadow({ mode: 'open' })
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false })
+  const create = document.createElement
+  let prepared = false
+  try {
+    document.createElement = function (name, ...args) {
+      const element = create.call(this, name, ...args)
+      if (name === 'div' && !prepared) {
+        prepared = true
+        root.appendChild(container)
+      }
+      return element
+    }
+    await assert.rejects(
+      grid.append([{ id: 'host', element: host, height: 20, colSpan: 1 }]),
+      /cannot be the container or its ancestors/,
+    )
+    assert.equal(host.parentNode, origin)
+    assert.equal(container.parentNode, root)
+    assert.deepEqual(grid.getItems(), [])
+    assert.equal(container.querySelectorAll(':scope > .masonry-item').length, 0)
+    document.createElement = create
+    document.body.appendChild(container)
+    await grid.append([{ id: 'host', element: host, height: 20, colSpan: 1 }])
+    assert.equal(grid.getItems().length, 1)
+  } finally { document.createElement = create; grid.destroy(); origin.remove(); container.remove() }
+})
