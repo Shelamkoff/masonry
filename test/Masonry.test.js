@@ -354,6 +354,42 @@ test('does not commit a pending item that the caller has moved out of its wrappe
   masonry.destroy()
 })
 
+test('rollback restores all cards when a card has a throwing public removal hook', async () => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10, contentLoadTimeout: 60_000 })
+  const originalParent = document.createElement('aside')
+  const destination = document.createElement('aside')
+  const failure = new Error('card removal hook rejected')
+  dom.window.customElements.define('grid-rollback-hook-card', class extends dom.window.HTMLElement {
+    remove() { throw failure }
+  })
+  const first = card('first')
+  const second = document.createElement('grid-rollback-hook-card')
+  const pending = document.createElement('img')
+  Object.defineProperty(pending, 'complete', { value: false })
+  originalParent.append(first, second, pending)
+  const operation = grid.append([
+    { id: 'first', element: first, height: 50, colSpan: 1 },
+    { id: 'second', element: second, height: 25, colSpan: 1 },
+    { id: 'pending', element: pending },
+  ])
+  try {
+    await flush()
+    destination.appendChild(pending)
+    pending.dispatchEvent(new dom.window.Event('load'))
+    await assert.rejects(operation, /moved out of its wrapper/)
+    assert.deepEqual([...originalParent.children], [first, second])
+    assert.equal(pending.parentElement, destination)
+    assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+    assert.deepEqual(grid.getItems(), [])
+    await grid.append([{ id: 'first', element: first, height: 15, colSpan: 1 }])
+    assert.equal(grid.getItems()[0].element, first)
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})
+
 test('a card disconnected during append can destroy the grid without reconnecting inside it', async () => {
   const { container } = createContainer()
   const originalParent = document.createElement('aside')

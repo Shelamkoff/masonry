@@ -757,7 +757,8 @@ export class Masonry {
         wrapper.remove()
         continue
       }
-      data.element.remove()
+      // Rollback undoes our own insertion, rather than asking a custom card to remove itself.
+      wrapper.removeChild(data.element)
       wrapper.remove()
       if (originParent) {
         const reference = originNextSibling?.parentNode === originParent

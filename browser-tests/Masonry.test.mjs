@@ -518,6 +518,49 @@ for (const name of names) {
       })
     })
 
+    test('rolling back a pending append restores custom elements without invoking their removal hook', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const container = document.createElement('section')
+          container.style.width = '200px'
+          const source = document.createElement('aside')
+          const destination = document.createElement('aside')
+          document.body.append(container, source, destination)
+          customElements.define('masonry-rollback-hook-card', class extends HTMLElement {
+            remove() { throw new Error('card removal hook rejected') }
+          })
+          const first = document.createElement('article')
+          const second = document.createElement('masonry-rollback-hook-card')
+          const pending = document.createElement('img')
+          // Hold a controlled media readiness event while using native DOM adoption and custom elements.
+          Object.defineProperty(pending, 'complete', { value: false })
+          source.append(first, second, pending)
+          const grid = new Masonry(container, { columnWidth: 200, contentLoadTimeout: 5000 })
+          try {
+            const operation = grid.append([
+              { id: 'first', element: first, height: 50, colSpan: 1 },
+              { id: 'second', element: second, height: 25, colSpan: 1 },
+              { id: 'pending', element: pending },
+            ])
+            await Promise.resolve()
+            destination.append(pending)
+            pending.dispatchEvent(new Event('load'))
+            let movedError = false
+            try { await operation } catch (error) { movedError = /moved out of its wrapper/.test(error.message) }
+            return { movedError, order: source.children[0] === first && source.children[1] === second,
+              count: source.childElementCount, moved: pending.parentNode === destination,
+              wrappers: container.querySelectorAll('.masonry-item').length, items: grid.getItems().length }
+          } finally {
+            grid.destroy()
+            container.remove()
+            source.remove()
+            destination.remove()
+          }
+        })
+        assert.deepEqual(result, { movedError: true, order: true, count: 2, moved: true, wrappers: 0, items: 0 })
+      })
+    })
+
     test('a custom card removal error cannot leave an orphaned wrapper or stale layout', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {
