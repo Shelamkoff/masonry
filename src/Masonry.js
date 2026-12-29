@@ -328,6 +328,12 @@ export class Masonry {
       // Finish fallible observer setup before publishing a layout or changing
       // the container height and scroll sentinel for this batch.
       for (const item of layoutItems) {
+        if (item.data.height === undefined) {
+          // Fractional content changes must not depend solely on delivery
+          // of border-box observations.
+          this.#contentBoxObserver.observe(item.wrapper, { box: 'content-box' })
+          this.#assertActive()
+        }
         if (item.data.height === undefined || this.#autoSpanWrappers.has(item.wrapper)) {
           this.#resizeObserver.observe(item.wrapper, { box: 'border-box' })
         }
@@ -364,6 +370,9 @@ export class Masonry {
         gridWrappers.delete(entry.wrapper)
         // Preserve the append failure and continue restoring the entire batch.
         try { this.#resizeObserver.unobserve(entry.wrapper) } catch { /* rollback */ }
+        if (entry.data.height === undefined) {
+          try { this.#contentBoxObserver.unobserve(entry.wrapper) } catch { /* rollback */ }
+        }
         this.#wrapperItems.delete(entry.wrapper)
       }
       this.#rollbackCreated(created)
@@ -395,6 +404,7 @@ export class Masonry {
       try { cleanup() } catch (error) { errors.push(error) }
     }
     release(() => this.#resizeObserver.unobserve(item.wrapper))
+    if (item.data.height === undefined) release(() => this.#contentBoxObserver.unobserve(item.wrapper))
     this.#wrapperItems.delete(item.wrapper)
     const { element } = item.data
     if (element.parentNode === item.wrapper) {

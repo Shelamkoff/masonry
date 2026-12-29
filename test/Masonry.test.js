@@ -567,6 +567,36 @@ test('auto-detected column spans grow again when the container becomes wider', a
   masonry.destroy()
 })
 
+test('measured cards observe both box sizes and release both observations on removal or rollback', async () => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false })
+  const [content, border] = FakeResizeObserver.instances.slice(-2)
+  const contentItems = new Set()
+  const borderItems = new Set()
+  content.observe = element => contentItems.add(element)
+  content.unobserve = element => contentItems.delete(element)
+  border.observe = element => borderItems.add(element)
+  border.unobserve = element => borderItems.delete(element)
+  const measured = card('measured')
+  const fixed = card('fixed')
+  try {
+    await grid.append([{ id: 'measured', element: measured }, { id: 'fixed', element: fixed, height: 20 }])
+    const wrapper = measured.parentElement
+    assert.deepEqual([...contentItems], [wrapper])
+    assert.deepEqual([...borderItems], [wrapper])
+    grid.remove('measured')
+    assert.equal(contentItems.size, 0)
+    assert.equal(borderItems.size, 0)
+    const failure = new Error('observe failed')
+    border.observe = element => { borderItems.add(element); throw failure }
+    const original = card('failed')
+    await assert.rejects(grid.append([{ id: 'failed', element: original }]), error => error === failure)
+    assert.equal(contentItems.size, 0)
+    assert.equal(borderItems.size, 0)
+    assert.equal(original.parentNode, null)
+  } finally { grid.destroy(); container.remove() }
+})
+
 test('content changes after append update following positions without a container resize', async () => {
   const { container } = createContainer(200)
   const masonry = new Masonry(container, { columnWidth: 200, gap: 10 })

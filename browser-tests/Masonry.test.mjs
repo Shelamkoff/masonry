@@ -261,22 +261,39 @@ for (const name of names) {
               extent: container.getBoundingClientRect().height, roundedHeight: first.parentElement.offsetHeight,
               layouts }
           }
+          const observed = { borderBox: [], contentBox: [] }
+          const observers = Object.keys(observed).map(box => new ResizeObserver(entries => {
+            for (const entry of entries) observed[box].push({
+              height: entry.contentRect.height,
+              borderBox: entry.borderBoxSize?.[0]?.blockSize,
+              cssHeight: getComputedStyle(entry.target).height,
+            })
+          }))
           try {
             await grid.append([{ id: 'a', element: first }, { id: 'b', element: second }])
+            observers[0].observe(first.parentElement, { box: 'border-box' })
+            observers[1].observe(first.parentElement, { box: 'content-box' })
             await new Promise(resolve => setTimeout(resolve, 220))
             const initial = snapshot()
+            observed.borderBox.length = observed.contentBox.length = 0
             first.style.height = '10.4px'
-            await new Promise(resolve => setTimeout(resolve, 300))
+            const deadline = performance.now() + 3000
+            while (layouts === initial.layouts && performance.now() < deadline) {
+              await new Promise(resolve => setTimeout(resolve, 50))
+            }
             const updated = snapshot()
+            const resizeObservations = { borderBox: [...observed.borderBox], contentBox: [...observed.contentBox] }
             // A visible subpixel box can also have zero offsetHeight.
             first.style.height = '.2px'
             grid.layout()
-            return { initial, updated, tiny: snapshot() }
+            return { initial, updated, tiny: snapshot(), resizeObservations }
           } finally {
+            for (const observer of observers) observer.disconnect()
             grid.destroy()
             container.remove()
           }
         })
+        console.log('Fractional resize observations:', JSON.stringify(result.resizeObservations))
         assert.equal(result.initial.roundedHeight, result.updated.roundedHeight)
         assert.ok(result.updated.firstHeight > result.initial.firstHeight, JSON.stringify(result))
         assert.equal(result.tiny.roundedHeight, 0)
