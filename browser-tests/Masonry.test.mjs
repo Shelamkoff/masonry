@@ -239,7 +239,7 @@ for (const name of names) {
       })
     })
 
-    test('fractional measured card heights avoid overlap and trigger relayout without integer changes', async () => {
+    async function checkFractionalResize({ allowMissingObservation }) {
       await check(async page => {
         const result = await page.evaluate(async () => {
           const container = document.createElement('section')
@@ -269,24 +269,45 @@ for (const name of names) {
               cssHeight: getComputedStyle(entry.target).height,
             })
           }))
+          const waitUntil = async predicate => {
+            const deadline = performance.now() + 3000
+            while (!predicate() && performance.now() < deadline) {
+              await new Promise(resolve => setTimeout(resolve, 50))
+            }
+          }
+          const hasObservation = () => observed.borderBox.length + observed.contentBox.length > 0
+          const takeObservations = () => ({
+            borderBox: observed.borderBox.splice(0),
+            contentBox: observed.contentBox.splice(0),
+          })
           try {
             await grid.append([{ id: 'a', element: first }, { id: 'b', element: second }])
             observers[0].observe(first.parentElement, { box: 'border-box' })
             observers[1].observe(first.parentElement, { box: 'content-box' })
+            // Establish that both independent native observers are functioning.
+            await waitUntil(() => observed.borderBox.length > 0 && observed.contentBox.length > 0)
             await new Promise(resolve => setTimeout(resolve, 220))
             const initial = snapshot()
-            observed.borderBox.length = observed.contentBox.length = 0
+            const initialObservations = takeObservations()
             first.style.height = '10.4px'
-            const deadline = performance.now() + 3000
-            while (layouts === initial.layouts && performance.now() < deadline) {
-              await new Promise(resolve => setTimeout(resolve, 50))
-            }
+            await waitUntil(() => layouts > initial.layouts && hasObservation())
             const updated = snapshot()
-            const resizeObservations = { borderBox: [...observed.borderBox], contentBox: [...observed.contentBox] }
+            const resizeObservations = takeObservations()
+
+            // The documented recovery must work synchronously at the changed fraction.
+            grid.layout()
+            const manual = snapshot()
+
             // A visible subpixel box can also have zero offsetHeight.
             first.style.height = '.2px'
             grid.layout()
-            return { initial, updated, tiny: snapshot(), resizeObservations }
+            const tiny = snapshot()
+
+            // A later integer-height change remains observable and must relayout automatically.
+            first.style.height = '14px'
+            await waitUntil(() => layouts > tiny.layouts && hasObservation())
+            return { initial, updated, manual, tiny, integer: snapshot(),
+              initialObservations, resizeObservations, integerObservations: takeObservations() }
           } finally {
             for (const observer of observers) observer.disconnect()
             grid.destroy()
@@ -294,17 +315,45 @@ for (const name of names) {
           }
         })
         console.log('Fractional resize observations:', JSON.stringify(result.resizeObservations))
+        assert.ok(result.initialObservations.borderBox.length > 0, JSON.stringify(result))
+        assert.ok(result.initialObservations.contentBox.length > 0, JSON.stringify(result))
         assert.equal(result.initial.roundedHeight, result.updated.roundedHeight)
         assert.ok(result.updated.firstHeight > result.initial.firstHeight, JSON.stringify(result))
+        assert.equal(result.manual.firstHeight, result.updated.firstHeight)
+        assert.ok(result.manual.layouts > result.updated.layouts, JSON.stringify(result))
         assert.equal(result.tiny.roundedHeight, 0)
         assert.ok(result.tiny.firstHeight > 0, JSON.stringify(result))
-        for (const frame of [result.initial, result.updated, result.tiny]) {
+        const assertGeometry = frame => {
           assert.ok(Math.abs(frame.offset - frame.firstHeight) < 0.04, JSON.stringify(result))
           assert.ok(Math.abs(frame.extent - frame.firstHeight - frame.secondHeight) < 0.04, JSON.stringify(result))
         }
-        assert.ok(result.updated.layouts > result.initial.layouts, JSON.stringify(result))
+        for (const frame of [result.initial, result.manual, result.tiny, result.integer]) assertGeometry(frame)
+        const delivered = result.resizeObservations.borderBox.length > 0 ||
+          result.resizeObservations.contentBox.length > 0
+        if (!allowMissingObservation || delivered) {
+          assert.ok(delivered, JSON.stringify(result))
+          assert.ok(result.updated.layouts > result.initial.layouts, JSON.stringify(result))
+          assertGeometry(result.updated)
+        } else {
+          // WebKit 27.2 can omit both native notifications for a fractional-only change.
+          // If the engine starts delivering either notification, the strict assertions above apply.
+          console.log('WebKit fractional-only notification limitation observed:', JSON.stringify(result))
+          if (result.updated.layouts > result.initial.layouts) assertGeometry(result.updated)
+        }
+        assert.equal(result.integer.roundedHeight, 14)
+        assert.ok(result.integer.layouts > result.tiny.layouts, JSON.stringify(result))
+        assert.ok(result.integerObservations.borderBox.length > 0 ||
+          result.integerObservations.contentBox.length > 0, JSON.stringify(result))
       })
-    })
+    }
+
+    if (name === 'webkit') {
+      test('fractional measured card heights: WebKit notification limitation and synchronous layout recovery', () =>
+        checkFractionalResize({ allowMissingObservation: true }))
+    } else {
+      test('fractional measured card heights avoid overlap and trigger relayout without integer changes', () =>
+        checkFractionalResize({ allowMissingObservation: false }))
+    }
 
     test('fractional border-box measurement respects scale, padding, scrollbars and hidden boxes', async () => {
       await check(async page => {

@@ -15,7 +15,7 @@ animated relayout, delegated item events, and optional infinite loading.
 - Serialized asynchronous appends
 - Image, video metadata, and web-font readiness checks
 - Configurable content-loading timeout
-- Automatic relayout when measured content changes after the initial append
+- Automatic relayout when measured content changes are detected after the initial append
 - Optional `IntersectionObserver` infinite loading
 - Click, layout, load, and load-error events
 - Clean teardown that unwraps items and restores container styles
@@ -58,7 +58,17 @@ When `height` is omitted, Masonry waits for media inside the element and then
 measures the rendered wrapper. Appends are serialized and preserve their call
 order. Media in the same batch is awaited concurrently, so their timeout delays
 do not accumulate. Fixed geometry skips unnecessary media waits.
-Late media and changes to measured item heights trigger another layout.
+Late media and detected changes to measured item heights trigger another layout.
+Masonry preserves fractional rendered heights, including during synchronous
+`layout()`. **Known WebKit limitation:** in native WebKit 27.2, a change from
+a 10.2px to a 10.4px card can leave its integer `offsetHeight` unchanged and
+neither border-box nor content-box `ResizeObserver` delivers a notification.
+Automatic relayout may then be delayed until another observable size change.
+If the application changes a card by a fraction of a pixel, call `grid.layout()`
+after the change to synchronously calculate the correct placement and extent.
+Chromium and Firefox are covered by a strict automatic-relayout regression
+test; the WebKit test also verifies manual recovery and a subsequent ordinary
+resize, and requires automatic relayout whenever native notification is delivered.
 
 The grid uses the container's CSS content width. Padding, borders, scrollbar
 gutters, and CSS transforms are accounted for without changing column sizing.
