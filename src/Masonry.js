@@ -147,11 +147,11 @@ export class Masonry {
             await this.#appendQueue
             // A windowed feed may remove older items while adding a page.
             // The tail belongs to this load only if a new item is still present.
-            if (!this.#destroyed && shouldContinue !== false && this.#items.at(-1)?.loadGeneration === generation) {
+            if (!this.#destroyed && shouldContinue !== false && this.#items[this.#items.length - 1]?.loadGeneration === generation) {
               // Reobserve after the dependency has released its in-flight guard.
               this.#scheduleFrame(() => {
                 // A windowed feed may prune the whole page before this frame.
-                if (generation !== this.#loadGeneration || this.#items.at(-1)?.loadGeneration !== generation) return
+                if (generation !== this.#loadGeneration || this.#items[this.#items.length - 1]?.loadGeneration !== generation) return
                 this.#infiniteScroll.setLoading(true)
                 this.#infiniteScroll.setLoading(false)
               })

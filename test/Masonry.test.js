@@ -991,3 +991,33 @@ test('delegated events use the owning grid even when content repeats both CSS cl
     container.remove()
   }
 })
+
+test('a loaded page can rearm in a browser without Array.prototype.at', async t => {
+  const { container } = createContainer()
+  const frames = []
+  t.mock.method(globalThis, 'requestAnimationFrame', callback => frames.push(callback))
+  t.mock.method(globalThis, 'cancelAnimationFrame', () => {})
+  const grid = new Masonry(container, {
+    columnWidth: 200,
+    async loadMore() {
+      await grid.append([{ id: 'page', element: card('page'), height: 20, colSpan: 1 }])
+      return true
+    },
+  })
+  const errors = []
+  grid.on('scroll:error', error => errors.push(error))
+  const observer = FakeIntersectionObserver.instances.at(-1)
+  const reobserve = t.mock.method(observer, 'observe')
+  const original = Object.getOwnPropertyDescriptor(Array.prototype, 'at')
+  try {
+    delete Array.prototype.at
+    observer.intersect()
+    await flush()
+    for (const run of frames) run()
+  } finally {
+    Object.defineProperty(Array.prototype, 'at', original)
+    grid.destroy()
+  }
+  assert.deepEqual(errors, [])
+  assert.equal(reobserve.mock.callCount(), 1)
+})
