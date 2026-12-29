@@ -42,7 +42,7 @@ export class ContentLoader {
       for (const image of images) {
         if (signal.aborted) return
         if (!image.complete) {
-          pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal))
+          pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal, () => image.complete))
         }
       }
 
@@ -53,7 +53,10 @@ export class ContentLoader {
         const readyState = video.readyState
         if (signal.aborted) return
         if (readyState < video.HAVE_METADATA && !video.error) {
-          pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal))
+          pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal, () => {
+            const state = video.readyState
+            return signal.aborted || state >= video.HAVE_METADATA || Boolean(video.error)
+          }))
         }
       }
 
@@ -114,28 +117,61 @@ export class ContentLoader {
     return element.matches(selector) ? [element, ...descendants] : descendants
   }
 
-  #waitForEvents(target, eventNames, signal) {
+  #waitForEvents(target, eventNames, signal, isReady) {
     return new Promise(resolve => {
       let settled = false
+      let registering = true
+      let delivered = false
+      let verificationTimer = null
       const done = () => {
+        if (settled) return
         settled = true
+        if (verificationTimer !== null) clearTimeout(verificationTimer)
+        verificationTimer = null
         for (const eventName of eventNames) {
-          target.removeEventListener(eventName, done)
+          target.removeEventListener(eventName, onMediaEvent)
         }
         signal.removeEventListener('abort', done)
         resolve()
       }
+      const verify = () => {
+        if (settled) return
+        if (signal.aborted) return done()
+        try {
+          if (isReady()) done()
+        } catch { done() }
+      }
+      const onMediaEvent = () => {
+        // A native event may run microtasks between its listeners. Recheck
+        // current readiness in one owned task after the entire dispatch, so
+        // application handlers can synchronously replace a retired resource.
+        if (settled) return
+        if (registering) delivered = true
+        else if (verificationTimer === null) {
+          verificationTimer = setTimeout(() => {
+            verificationTimer = null
+            verify()
+          }, 0)
+        }
+      }
 
       // A host hook may cancel the wait or throw after adding a listener.
-      // Media failures settle the wait, just like a native error event.
+      // Retain the listeners only while the same bounded wait owns the media.
       if (signal.aborted) return resolve()
       try {
         for (const eventName of eventNames) {
-          target.addEventListener(eventName, done, { once: true })
-          // A synchronous media event may settle before registration returns.
-          if (settled || signal.aborted) return done()
+          target.addEventListener(eventName, onMediaEvent)
+          if (signal.aborted) return done()
+          // A synchronous event during registration has already finished
+          // dispatching when addEventListener returns.
+          if (delivered) {
+            delivered = false
+            verify()
+            if (settled) return
+          }
         }
         signal.addEventListener('abort', done, { once: true })
+        registering = false
       } catch {
         done()
       }

@@ -377,12 +377,13 @@ test('does not commit a pending item that the caller has moved out of its wrappe
   const { container } = createContainer()
   const masonry = new Masonry(container, { columnWidth: 200, contentLoadTimeout: 50 })
   const image = document.createElement('img')
-  Object.defineProperty(image, 'complete', { value: false })
+  Object.defineProperty(image, 'complete', { configurable: true, value: false })
   const destination = document.createElement('aside')
   document.body.appendChild(destination)
   const operation = masonry.append([{ id: 'moving', element: image }])
   await flush()
   destination.appendChild(image)
+  Object.defineProperty(image, 'complete', { value: true })
   image.dispatchEvent(new dom.window.Event('load'))
   await assert.rejects(operation, /moved|wrapper/)
   assert.equal(image.parentNode, destination)
@@ -403,7 +404,7 @@ test('rollback restores all cards when a card has a throwing public removal hook
   const first = card('first')
   const second = document.createElement('grid-rollback-hook-card')
   const pending = document.createElement('img')
-  Object.defineProperty(pending, 'complete', { value: false })
+  Object.defineProperty(pending, 'complete', { configurable: true, value: false })
   originalParent.append(first, second, pending)
   const operation = grid.append([
     { id: 'first', element: first, height: 50, colSpan: 1 },
@@ -413,6 +414,7 @@ test('rollback restores all cards when a card has a throwing public removal hook
   try {
     await flush()
     destination.appendChild(pending)
+    Object.defineProperty(pending, 'complete', { value: true })
     pending.dispatchEvent(new dom.window.Event('load'))
     await assert.rejects(operation, /moved out of its wrapper/)
     assert.deepEqual([...originalParent.children], [first, second])
@@ -460,8 +462,8 @@ test('waits for the media in a batch concurrently while keeping append order', a
   const masonry = new Masonry(container, { columnWidth: 200, contentLoadTimeout: 1000 })
   const first = document.createElement('img')
   const second = document.createElement('img')
-  Object.defineProperty(first, 'complete', { value: false })
-  Object.defineProperty(second, 'complete', { value: false })
+  Object.defineProperty(first, 'complete', { configurable: true, value: false })
+  Object.defineProperty(second, 'complete', { configurable: true, value: false })
   const batch = masonry.append([
     { id: 'first', element: first },
     { id: 'second', element: second },
@@ -472,7 +474,9 @@ test('waits for the media in a batch concurrently while keeping append order', a
     await flush()
     assert.equal(container.contains(first), true)
     assert.equal(container.contains(second), true)
+    Object.defineProperty(second, 'complete', { value: true })
     second.dispatchEvent(new dom.window.Event('load'))
+    Object.defineProperty(first, 'complete', { value: true })
     first.dispatchEvent(new dom.window.Event('load'))
     await batch
     await next
@@ -1073,7 +1077,7 @@ test('removing an earlier card during media loading keeps appended DOM indices c
   const { container } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200 })
   const image = document.createElement('img')
-  Object.defineProperty(image, 'complete', { value: false })
+  Object.defineProperty(image, 'complete', { configurable: true, value: false })
   try {
     await grid.append([{ id: 'old', element: card('old') }])
     const pending = grid.append([
@@ -1082,6 +1086,7 @@ test('removing an earlier card during media loading keeps appended DOM indices c
     ])
     await flush()
     grid.remove('old')
+    Object.defineProperty(image, 'complete', { value: true })
     image.dispatchEvent(new dom.window.Event('load'))
     await pending
 
@@ -1099,13 +1104,14 @@ test('a pending append from before loadMore cannot rearm an empty page', async t
   let calls = 0
   const grid = new Masonry(container, { columnWidth: 200, loadMore() { calls++; return true } })
   const image = document.createElement('img')
-  Object.defineProperty(image, 'complete', { value: false })
+  Object.defineProperty(image, 'complete', { configurable: true, value: false })
   try {
     const observer = FakeIntersectionObserver.instances.at(-1)
     const reobserve = t.mock.method(observer, 'observe')
     const previous = grid.append([{ id: 'existing', element: image }])
     await flush()
     observer.intersect()
+    Object.defineProperty(image, 'complete', { value: true })
     image.dispatchEvent(new dom.window.Event('load'))
     await previous
     await flush()

@@ -20,6 +20,7 @@ test('waits for a root image as well as descendant media', async () => {
 
   await Promise.resolve()
   assert.equal(settled, false)
+  Object.defineProperty(image, 'complete', { value: true })
   image.dispatchEvent(new dom.window.Event('load'))
   await pending
   assert.equal(settled, true)
@@ -53,7 +54,7 @@ for (const adopt of [false, true]) {
     const foreignDom = new JSDOM('<!doctype html><img>')
     t.after(() => foreignDom.window.close())
     const image = foreignDom.window.document.querySelector('img')
-    Object.defineProperty(image, 'complete', { value: false })
+    Object.defineProperty(image, 'complete', { configurable: true, value: false })
     if (adopt) document.adoptNode(image)
     const loader = new ContentLoader({ timeout: 60_000 })
     t.after(() => loader.cancelAll())
@@ -67,6 +68,7 @@ for (const adopt of [false, true]) {
     await setImmediate()
     assert.equal(failure, undefined)
     assert.equal(settled, false)
+    Object.defineProperty(image, 'complete', { value: true })
     image.dispatchEvent(new foreignDom.window.Event('load'))
     await pending
     assert.equal(settled, true)
@@ -131,7 +133,7 @@ function trackListeners(target, t) {
 test('waits for all descendant media and releases listeners on both success and error', async t => {
   const element = document.createElement('article')
   const images = [document.createElement('img'), document.createElement('img')]
-  for (const image of images) Object.defineProperty(image, 'complete', { value: false })
+  for (const image of images) Object.defineProperty(image, 'complete', { configurable: true, value: false })
   const video = document.createElement('video')
   element.append(...images, video)
   const listenerCounts = [...images, video].map(media => trackListeners(media, t))
@@ -140,10 +142,13 @@ test('waits for all descendant media and releases listeners on both success and 
   let settled = false
   const pending = loader.waitForContent(element).then(() => { settled = true })
 
+  Object.defineProperty(images[0], 'complete', { value: true })
   images[0].dispatchEvent(new dom.window.Event('load'))
+  Object.defineProperty(images[1], 'complete', { value: true })
   images[1].dispatchEvent(new dom.window.Event('error'))
   await setImmediate()
   assert.equal(settled, false)
+  Object.defineProperty(video, 'readyState', { value: video.HAVE_METADATA })
   video.dispatchEvent(new dom.window.Event('loadedmetadata'))
   await pending
 
@@ -185,11 +190,12 @@ test('cancelAll settles concurrent font-only waits and the loader remains reusab
   await Promise.all(pending)
 
   const image = document.createElement('img')
-  Object.defineProperty(image, 'complete', { value: false })
+  Object.defineProperty(image, 'complete', { configurable: true, value: false })
   let settled = false
   const next = loader.waitForContent(image).then(() => { settled = true })
   await setImmediate()
   assert.equal(settled, false)
+  Object.defineProperty(image, 'complete', { value: true })
   image.dispatchEvent(new dom.window.Event('load'))
   await next
   assert.equal(settled, true)
@@ -238,7 +244,7 @@ test('cancelAll leaves a fresh wait started during listener cleanup active', asy
   t.after(() => loader.cancelAll())
   const first = document.createElement('img')
   const next = document.createElement('img')
-  for (const image of [first, next]) Object.defineProperty(image, 'complete', { value: false })
+  for (const image of [first, next]) Object.defineProperty(image, 'complete', { configurable: true, value: false })
   const count = trackListeners(next, t)
   const remove = first.removeEventListener.bind(first)
   let restarted
@@ -251,6 +257,7 @@ test('cancelAll leaves a fresh wait started during listener cleanup active', asy
   loader.cancelAll()
   await pending
   assert.equal(count(), 2)
+  Object.defineProperty(next, 'complete', { value: true })
   next.dispatchEvent(new dom.window.Event('load'))
   await restarted
   assert.equal(count(), 0)
@@ -352,11 +359,14 @@ test('synchronously loaded media releases listeners while the card still waits f
   const ready = new Promise(resolve => { finishFonts = resolve })
   Object.defineProperty(ownerDocument, 'fonts', { value: { ready } })
   const image = ownerDocument.createElement('img')
-  Object.defineProperty(image, 'complete', { value: false })
+  Object.defineProperty(image, 'complete', { configurable: true, value: false })
   const add = image.addEventListener.bind(image)
   t.mock.method(image, 'addEventListener', (name, listener, options) => {
     add(name, listener, options)
-    if (name === 'load') image.dispatchEvent(new dom.window.Event('load'))
+    if (name === 'load') {
+      Object.defineProperty(image, 'complete', { value: true })
+      image.dispatchEvent(new dom.window.Event('load'))
+    }
   })
   const count = trackListeners(image, t)
   const pending = loader.waitForContent(image)
@@ -366,4 +376,106 @@ test('synchronously loaded media releases listeners while the card still waits f
     finishFonts()
     await pending
   }
+})
+
+
+for (const kind of ['image', 'video']) for (const order of ['before', 'after']) {
+  test(`superseded ${kind} event (${order} listener) keeps the original wait until current media settles`, async t => {
+    const loader = new ContentLoader({ timeout: 60_000 })
+    t.after(() => loader.cancelAll())
+    const media = document.createElement(kind === 'image' ? 'img' : 'video')
+    const eventName = kind === 'image' ? 'load' : 'loadedmetadata'
+    let ready = false, failed = false
+    if (kind === 'image') Object.defineProperty(media, 'complete', { get: () => ready || failed })
+    else {
+      Object.defineProperty(media, 'readyState', { get: () => ready ? media.HAVE_METADATA : media.HAVE_NOTHING })
+      Object.defineProperty(media, 'error', { get: () => failed ? { code: 4 } : null })
+    }
+    media.src = '/first'
+    const replace = () => { media.src = '/second'; ready = false }
+    if (order === 'before') media.addEventListener(eventName, replace, { once: true })
+    const listeners = trackListeners(media, t)
+    let settled = false
+    const pending = loader.waitForContent(media).then(() => { settled = true })
+    if (order === 'after') media.addEventListener(eventName, replace, { once: true })
+    ready = true
+    media.dispatchEvent(new dom.window.Event(eventName))
+    await setImmediate()
+    media.removeEventListener(eventName, replace)
+    assert.equal(settled, false, 'retired resource cannot finish the current media wait')
+    if (order === 'before') {
+      failed = true
+      media.dispatchEvent(new dom.window.Event('error'))
+    } else {
+      ready = true
+      media.dispatchEvent(new dom.window.Event(eventName))
+    }
+    await pending
+    assert.equal(settled, true)
+    assert.equal(listeners(), 0)
+  })
+}
+
+test('cancellation after a superseded media event releases the waiting listeners', async t => {
+  const loader = new ContentLoader({ timeout: 60_000 })
+  t.after(() => loader.cancelAll())
+  const image = document.createElement('img')
+  let complete = false
+  Object.defineProperty(image, 'complete', { get: () => complete })
+  image.src = '/first'
+  image.addEventListener('load', () => { image.src = '/second'; complete = false }, { once: true })
+  const count = trackListeners(image, t)
+  let settled = false
+  const pending = loader.waitForContent(image).then(() => { settled = true })
+  complete = true
+  image.dispatchEvent(new dom.window.Event('load'))
+  await setImmediate()
+  assert.equal(settled, false)
+  assert.equal(count(), 2)
+  loader.cancelAll()
+  await pending
+  assert.equal(count(), 0)
+})
+
+
+for (const cancel of [false, true]) test(`a replacement media resource remains bounded by the initial ${cancel ? 'cancellation' : 'timeout'}`, async t => {
+  const timers = new Map()
+  let sequence = 0
+  t.mock.method(globalThis, 'setTimeout', callback => { timers.set(++sequence, callback); return sequence })
+  t.mock.method(globalThis, 'clearTimeout', id => timers.delete(id))
+  const loader = new ContentLoader({ timeout: 500 })
+  t.after(() => loader.cancelAll())
+  const image = document.createElement('img')
+  let complete = false
+  Object.defineProperty(image, 'complete', { get: () => complete })
+  image.src = '/first'
+  image.addEventListener('load', () => { image.src = '/second'; complete = false }, { once: true })
+  const count = trackListeners(image, t)
+  let settled = false
+  const pending = loader.waitForContent(image).then(() => { settled = true })
+  const [wake] = timers.values()
+  assert.equal(timers.size, 1)
+  complete = true
+  image.dispatchEvent(new dom.window.Event('load'))
+  assert.equal(timers.size, 2, 'one original deadline and one event-owned verification')
+  const [verificationId, verify] = [...timers.entries()].find(([, callback]) => callback !== wake)
+  if (cancel) {
+    loader.cancelAll()
+    await pending
+    assert.equal(timers.size, 0)
+    verify()
+    assert.equal(timers.size, 0)
+    assert.equal(count(), 0)
+    return
+  }
+  timers.delete(verificationId)
+  verify()
+  await setImmediate()
+  assert.equal(settled, false)
+  assert.equal(timers.size, 1)
+  assert.equal([...timers.values()][0], wake)
+  wake()
+  await pending
+  assert.equal(timers.size, 0)
+  assert.equal(count(), 0)
 })

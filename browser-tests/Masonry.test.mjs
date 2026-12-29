@@ -514,6 +514,71 @@ for (const name of names) {
       })
     })
 
+    for (const order of ['before', 'after']) test(`a replacement image (${order} listener) during initial load keeps append and its queue pending until current media is ready`, async () => {
+      await check(async page => {
+        let releaseOld, releaseNew
+        const oldReady = new Promise(resolve => { releaseOld = resolve })
+        const newReady = new Promise(resolve => { releaseNew = resolve })
+        const svg = (width, height) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="navy"/></svg>`
+        await page.route('**/initial-image.svg', async route => {
+          await oldReady
+          await route.fulfill({ contentType: 'image/svg+xml', body: svg(100, 50) })
+        })
+        await page.route('**/replacement-image.svg', async route => {
+          await newReady
+          await route.fulfill({ contentType: 'image/svg+xml', body: svg(200, 300) })
+        })
+        try {
+          await page.evaluate(order => {
+            const host = document.createElement('section')
+            host.style.width = '200px'
+            document.body.append(host)
+            const grid = new Masonry(host, { columnWidth: 200, gap: 10, contentLoadTimeout: 5000, transitionDuration: 0, fadeInDuration: 0 })
+            const image = document.createElement('img')
+            image.style.cssText = 'display:block;width:100%;height:auto'
+            const replace = () => { image.src = '/replacement-image.svg' }
+            if (order === 'before') image.addEventListener('load', replace, { once: true })
+            image.src = '/initial-image.svg'
+            const next = document.createElement('article')
+            next.style.height = '20px'
+            const events = []
+            const first = grid.append([{ id: 'image', element: image }]).then(() => { events.push(['first', image.complete, image.naturalWidth]) })
+            const second = grid.append([{ id: 'next', element: next, height: 20, colSpan: 1 }]).then(() => { events.push(['second']) })
+            globalThis.revisionGrid = { host, grid, image, next, events, first, second, replace }
+          }, order)
+          await page.waitForFunction(() => revisionGrid.host.contains(revisionGrid.image))
+          if (order === 'after') await page.evaluate(() => revisionGrid.image.addEventListener('load', revisionGrid.replace, { once: true }))
+          const newRequested = page.waitForRequest('**/replacement-image.svg', { timeout: 5000 })
+          releaseOld()
+          await newRequested
+          const waiting = await page.evaluate(async () => {
+            await new Promise(resolve => setTimeout(resolve, 0))
+            const { grid, events, image } = revisionGrid
+            return { ids: grid.getItems().map(item => item.id), events, complete: image.complete }
+          })
+          assert.deepEqual(waiting, { ids: [], events: [], complete: false })
+          releaseNew()
+          const committed = await page.evaluate(async () => {
+            const { grid, host, image, next, events, first, second } = revisionGrid
+            await Promise.all([first, second])
+            const a = image.parentElement.getBoundingClientRect(), b = next.parentElement.getBoundingClientRect()
+            return { ids: grid.getItems().map(item => item.id), events, mediaHeight: a.height,
+              gap: b.top - a.bottom, extent: host.getBoundingClientRect().height }
+          })
+          assert.deepEqual(committed, { ids: ['image', 'next'], events: [['first', true, 200], ['second']],
+            mediaHeight: 300, gap: 10, extent: 330 })
+        } finally {
+          releaseOld(); releaseNew()
+          await page.evaluate(async () => {
+            const state = globalThis.revisionGrid
+            if (!state) return
+            state.grid.destroy()
+            await Promise.allSettled([state.first, state.second])
+          })
+        }
+      })
+    })
+
     test('late intrinsic image width updates auto spans even with a fixed displayed height', async () => {
       await check(async page => {
         let release
