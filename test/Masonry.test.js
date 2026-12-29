@@ -768,6 +768,37 @@ test('an unobserve failure cannot leave a removed card outside the item index', 
   } finally { grid.destroy() }
 })
 
+test('removing a card whose removal hook throws still updates the layout and releases its wrapper', async () => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10 })
+  const failure = new Error('card removal hook rejected')
+  dom.window.customElements.define('grid-throwing-remove-card', class extends dom.window.HTMLElement {
+    remove() { throw failure }
+  })
+  const first = document.createElement('grid-throwing-remove-card')
+  const second = card('survivor')
+
+  try {
+    await grid.append([
+      { id: 'first', element: first, height: 50, colSpan: 1 },
+      { id: 'second', element: second, height: 25, colSpan: 1 },
+    ])
+    assert.throws(() => grid.remove('first'), error => error === failure)
+    assert.deepEqual(grid.getItems().map(item => item.id), ['second'])
+    assert.equal(first.parentNode, null)
+    assert.equal(container.querySelectorAll('.masonry-item').length, 1)
+    assert.equal(second.parentElement.dataset.masonryIndex, '0')
+    assert.equal(second.parentElement.style.transform, 'translate3d(0px, 0px, 0)')
+    assert.equal(container.style.height, '25px')
+    grid.destroy()
+    assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+    assert.equal(second.parentElement, container)
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})
+
 test('a failed unobserve during rollback preserves the original error and restores all cards', async () => {
   const { container } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200 })

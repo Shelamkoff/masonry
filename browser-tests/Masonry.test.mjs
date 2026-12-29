@@ -518,6 +518,51 @@ for (const name of names) {
       })
     })
 
+    test('a custom card removal error cannot leave an orphaned wrapper or stale layout', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const container = document.createElement('section')
+          container.style.width = '200px'
+          document.body.appendChild(container)
+          const failure = new Error('card removal hook rejected')
+          const tag = 'masonry-removal-failure-card'
+          customElements.define(tag, class extends HTMLElement {
+            remove() { throw failure }
+          })
+          const first = document.createElement(tag)
+          first.style.height = '50px'
+          const second = document.createElement('article')
+          second.style.height = '25px'
+          const grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0 })
+          try {
+            await grid.append([
+              { id: 'first', element: first, height: 50, colSpan: 1 },
+              { id: 'second', element: second, height: 25, colSpan: 1 },
+            ])
+            let sameError = false
+            try { grid.remove('first') } catch (error) { sameError = error === failure }
+            const result = {
+              sameError,
+              detached: first.parentNode === null,
+              ids: grid.getItems().map(item => item.id),
+              wrappers: container.querySelectorAll('.masonry-item').length,
+              index: second.parentElement.dataset.masonryIndex,
+              y: second.getBoundingClientRect().top - container.getBoundingClientRect().top,
+              height: container.getBoundingClientRect().height,
+            }
+            grid.destroy()
+            return { ...result, unwrapped: second.parentNode === container,
+              afterDestroy: container.querySelectorAll('.masonry-item').length }
+          } finally {
+            grid.destroy()
+            container.remove()
+          }
+        })
+        assert.deepEqual(result, { sameError: true, detached: true, ids: ['second'], wrappers: 1,
+          index: '0', y: 0, height: 25, unwrapped: true, afterDestroy: 0 })
+      })
+    })
+
     test('repeated teardown restores elements and leaves no wrappers or sentinels', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {

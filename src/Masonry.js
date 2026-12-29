@@ -390,17 +390,25 @@ export class Masonry {
     const [item] = this.#items.splice(index, 1)
     this.#ownedWrappers.delete(item.wrapper)
     gridWrappers.delete(item.wrapper)
-    try {
-      this.#resizeObserver.unobserve(item.wrapper)
-    } finally {
-      this.#wrapperItems.delete(item.wrapper)
-      if (item.data.element.parentNode === item.wrapper) item.data.element.remove()
-      item.wrapper.remove()
-      if (!this.#destroyed) {
-        this.#reindex()
-        this.layout()
-      }
+    const errors = []
+    const release = cleanup => {
+      try { cleanup() } catch (error) { errors.push(error) }
     }
+    release(() => this.#resizeObserver.unobserve(item.wrapper))
+    this.#wrapperItems.delete(item.wrapper)
+    const { element } = item.data
+    if (element.parentNode === item.wrapper) {
+      release(() => element.remove())
+      // A custom card's remove() may throw or leave it inside the wrapper.
+      // Do not touch the card if that hook moved it to another owner.
+      if (element.parentNode === item.wrapper) release(() => item.wrapper.removeChild(element))
+    }
+    release(() => item.wrapper.remove())
+    if (!this.#destroyed) {
+      this.#reindex()
+      release(() => this.layout())
+    }
+    if (errors.length > 0) throw errors[0]
   }
 
   layout() {
