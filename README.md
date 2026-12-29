@@ -58,7 +58,10 @@ When `height` is omitted, Masonry waits for media inside the element and then
 measures the rendered wrapper. Appends are serialized and preserve their call
 order. Media in the same batch is awaited concurrently, so their timeout delays
 do not accumulate. If a media event handler synchronously replaces its source
-during the initial wait, readiness is rechecked within the same timeout. Fixed geometry skips unnecessary media waits.
+during the initial wait, readiness is rechecked within the same timeout. If an
+automatic column span widens a measured card, font readiness is checked again
+at that width within the remaining original timeout. Fixed geometry skips
+unnecessary media waits.
 Late media and detected changes to measured item heights trigger another layout.
 Masonry preserves fractional rendered heights, including during synchronous
 `layout()`. **Known WebKit limitation:** in native WebKit 27.2, a change from

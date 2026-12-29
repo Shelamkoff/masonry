@@ -27,7 +27,21 @@ export class ContentLoader {
    * @param {HTMLElement} element
    * @returns {Promise<void>}
    */
-  async waitForContent(element) {
+  waitForContent(element) {
+    return this.#wait(element, this.#timeout, true)
+  }
+
+  /**
+   * Recheck font selection after the grid assigns its final column span.
+   * @param {HTMLElement} element
+   * @param {number} remaining
+   * @returns {Promise<void>}
+   */
+  waitForFonts(element, remaining) {
+    return this.#wait(element, remaining, false)
+  }
+
+  async #wait(element, timeoutMs, media) {
     if (!isHTMLElement(element)) {
       throw new TypeError('ContentLoader element must be an HTMLElement')
     }
@@ -38,25 +52,27 @@ export class ContentLoader {
 
     try {
       const pendingMedia = []
-      const images = this.#collect(element, 'img')
-      for (const image of images) {
-        if (signal.aborted) return
-        if (!image.complete) {
-          pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal, () => image.complete))
+      if (media) {
+        const images = this.#collect(element, 'img')
+        for (const image of images) {
+          if (signal.aborted) return
+          if (!image.complete) {
+            pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal, () => image.complete))
+          }
         }
-      }
 
-      if (signal.aborted) return
-      const videos = this.#collect(element, 'video')
-      for (const video of videos) {
         if (signal.aborted) return
-        const readyState = video.readyState
-        if (signal.aborted) return
-        if (readyState < video.HAVE_METADATA && !video.error) {
-          pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal, () => {
-            const state = video.readyState
-            return signal.aborted || state >= video.HAVE_METADATA || Boolean(video.error)
-          }))
+        const videos = this.#collect(element, 'video')
+        for (const video of videos) {
+          if (signal.aborted) return
+          const readyState = video.readyState
+          if (signal.aborted) return
+          if (readyState < video.HAVE_METADATA && !video.error) {
+            pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal, () => {
+              const state = video.readyState
+              return signal.aborted || state >= video.HAVE_METADATA || Boolean(video.error)
+            }))
+          }
         }
       }
 
@@ -72,7 +88,7 @@ export class ContentLoader {
       let timer
       const timeout = new Promise(resolve => {
         // A larger delay overflows native timers and fires almost immediately.
-        const deadline = this.#timeout > MAX_TIMEOUT_MS ? performance.now() + this.#timeout : 0
+        const deadline = timeoutMs > MAX_TIMEOUT_MS ? performance.now() + timeoutMs : 0
         const schedule = remaining => {
           if (signal.aborted) return
           if (remaining <= MAX_TIMEOUT_MS) {
@@ -81,7 +97,7 @@ export class ContentLoader {
             timer = setTimeout(() => schedule(Math.max(0, deadline - performance.now())), MAX_TIMEOUT_MS)
           }
         }
-        schedule(this.#timeout)
+        schedule(timeoutMs)
       })
       const aborted = new Promise(resolve => {
         if (signal.aborted) resolve()

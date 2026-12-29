@@ -292,7 +292,7 @@ export class Masonry {
           ? 1
           : Math.min(data.colSpan ?? 1, columnCount)
         wrapper.style.width = `${initialSpan * actualWidth + (initialSpan - 1) * gap}px`
-        created.push({ data, wrapper, originParent, originNextSibling })
+        created.push({ data, wrapper, originParent, originNextSibling, initialSpan })
         this.#ownedWrappers.add(wrapper)
         gridWrappers.add(wrapper)
         wrapper.appendChild(data.element)
@@ -301,6 +301,7 @@ export class Masonry {
         this.#assertActive()
       }
 
+      const contentStarted = performance.now()
       await Promise.all(created.map(({ data }) => {
         // A media getter on a previous card may already have cancelled the batch.
         if (this.#destroyed) return
@@ -313,6 +314,7 @@ export class Masonry {
       }))
       this.#assertActive()
 
+      let fontSelectionChanged = false
       for (const entry of created) {
         const { data, wrapper } = entry
         if (data.element.parentNode !== wrapper || wrapper.parentNode !== this.#container) {
@@ -330,6 +332,7 @@ export class Masonry {
 
         const span = this.#options.layoutMode === 'column' ? 1 : Math.min(data.colSpan, columnCount)
         const width = span * actualWidth + (span - 1) * gap
+        if (data.height === undefined && span !== entry.initialSpan) fontSelectionChanged = true
         wrapper.style.width = `${width}px`
 
         entry.layoutItem = {
@@ -340,6 +343,21 @@ export class Masonry {
           y: 0,
           renderedWidth: width,
           renderedHeight: data.height ?? 0,
+        }
+      }
+
+      // A width-dependent font (for example a container query) can first
+      // become active after an image expands its card to the final span.
+      // Do not publish fallback metrics while that font is still loading,
+      // but never restart the original content wait or wait for media again.
+      const remaining = this.#options.contentLoadTimeout - (performance.now() - contentStarted)
+      if (fontSelectionChanged && remaining > 0) {
+        await this.#contentLoader.waitForFonts(this.#container, remaining)
+        this.#assertActive()
+        for (const { data, wrapper } of created) {
+          if (data.element.parentNode !== wrapper || wrapper.parentNode !== this.#container) {
+            throw new Error('Masonry item was moved out of its wrapper while appending')
+          }
         }
       }
 

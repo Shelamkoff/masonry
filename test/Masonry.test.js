@@ -1252,3 +1252,134 @@ test('a nested layout during measurement supersedes stale heights and notificati
     assert.equal(container.style.height, '90px')
   } finally { grid.destroy(); container.remove() }
 })
+
+for (const outcome of ['ready', 'destroy', 'move']) test(`auto-span font readiness owns the pending append until ${outcome}`, async t => {
+  const { container } = createContainer(320)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 60_000 })
+  const origin = document.createElement('aside')
+  const destination = document.createElement('aside')
+  document.body.append(origin, destination)
+  const image = document.createElement('img')
+  origin.append(image)
+  Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 240 } })
+  let finishFonts
+  const fontReady = new Promise(resolve => { finishFonts = resolve })
+  const observedWidths = []
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      const width = image.parentElement?.style.width
+      observedWidths.push(width)
+      return width === '210px' ? fontReady : Promise.resolve()
+    },
+  } })
+  let settled = false
+  const layouts = []
+  grid.on('layout:complete', event => layouts.push(event))
+  const operation = grid.append([{ id: 'media', element: image }]).then(
+    () => { settled = true; return null },
+    error => { settled = true; return error },
+  )
+  const later = grid.append([{ id: 'queued', element: card('later'), height: 20, colSpan: 1 }]).catch(error => error)
+  try {
+    await flush()
+    assert.deepEqual(observedWidths, ['100px', '210px'])
+    assert.equal(settled, false, 'font selected by final width is still pending')
+    assert.deepEqual(grid.getItems(), [])
+    assert.deepEqual(layouts, [])
+    if (outcome === 'destroy') {
+      grid.destroy()
+      assert.match((await operation).message, /destroyed/)
+      assert.match((await later).message, /destroyed/)
+      assert.equal(image.parentElement, origin)
+    } else if (outcome === 'move') {
+      destination.append(image)
+      finishFonts()
+      assert.match((await operation).message, /moved out of its wrapper/)
+      assert.equal(await later, undefined)
+      assert.equal(image.parentElement, destination)
+      assert.deepEqual(grid.getItems().map(item => item.id), ['queued'])
+    } else {
+      finishFonts()
+      assert.equal(await operation, null)
+      assert.equal(await later, undefined)
+      assert.deepEqual(grid.getItems().map(item => item.id), ['media', 'queued'])
+      assert.equal(image.parentElement.style.width, '210px')
+    }
+  } finally {
+    finishFonts()
+    grid.destroy()
+    await Promise.all([operation, later])
+    delete document.fonts
+    origin.remove()
+    destination.remove()
+    container.remove()
+  }
+})
+
+test('auto-span font readiness shares the original content timeout', async t => {
+  const { container } = createContainer(320)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 1000 })
+  const image = document.createElement('img')
+  Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 240 } })
+  let now = 100
+  let first = true
+  t.mock.method(performance, 'now', () => now)
+  const scheduled = []
+  const actualSetTimeout = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    scheduled.push(ms)
+    // Expire the original remaining duration without waiting in real time.
+    return actualSetTimeout(callback, 0, ...args)
+  })
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      if (first) {
+        first = false
+        now = 900
+        return Promise.resolve()
+      }
+      return new Promise(() => {})
+    },
+  } })
+  try {
+    await grid.append([{ id: 'media', element: image }])
+    assert.equal(image.parentElement.style.width, '210px')
+    assert.ok(scheduled.includes(200), `expected 200ms remaining: ${scheduled}`)
+    assert.equal(scheduled.filter(ms => ms === 1000).length, 1, 'no second full timeout')
+  } finally {
+    grid.destroy()
+    delete document.fonts
+    container.remove()
+  }
+})
+
+for (const scenario of ['same-span', 'explicit-span', 'fixed-height', 'exhausted']) test(`font readiness does not restart for ${scenario}`, async t => {
+  const { container } = createContainer(320)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 1000 })
+  const image = document.createElement('img')
+  Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: scenario === 'same-span' ? 100 : 240 } })
+  let now = 100
+  let reads = 0
+  t.mock.method(performance, 'now', () => now)
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      reads++
+      if (scenario === 'exhausted') now = 1100
+      if (reads > 1) throw Error('unexpected second font readiness check')
+      return Promise.resolve()
+    },
+  } })
+  try {
+    await grid.append([{ id: 'media', element: image,
+      ...(scenario === 'explicit-span' ? { colSpan: 2 } : {}),
+      ...(scenario === 'fixed-height' ? { height: 50 } : {}),
+    }])
+    assert.equal(reads, 1)
+    assert.equal(image.parentElement.style.width, scenario === 'same-span' ? '100px' : '210px')
+    assert.equal(grid.getItems().length, 1)
+  } finally {
+    grid.destroy()
+    delete document.fonts
+    container.remove()
+  }
+})

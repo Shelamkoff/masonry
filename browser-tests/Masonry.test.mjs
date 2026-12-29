@@ -687,6 +687,69 @@ for (const name of names) {
       })
     })
 
+    for (const explicit of [false, true]) test(`font readiness at ${explicit ? 'explicit' : 'automatic'} final span precedes initial layout`, async () => {
+      await check(async page => {
+        // Small locally generated test font: only a wide A glyph and space.
+        const font = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkUARr8AAAEoAAAAYGNtYXAAdQBbAAABlAAAADxnbHlmO307ewAAAdgAAAA0aGVhZDNBsy4AAACsAAAANmhoZWEImgWuAAAA5AAAACRobXR4DqYAZAAAAYgAAAAMbG9jYQAaACcAAAHQAAAACG1heHAABQAGAAABCAAAACBuYW1lyTXftAAAAgwAAAHXcG9zdAApAAMAAAPkAAAAKAABAAAAAQAAe7Rh6F8PPPUAAwPoAAAAAOdZt8kAAAAA51m3yQAyAAAFRgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAXcADIAlgVGAAEAAAAAAAAAAAAAAAAAAAADAAEAAAADAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwTiAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwAAACAAQQMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAF3AAyBdwAMgLuAAAAAAACAAAAAwAAABQAAwABAAAAFAAEACgAAAAGAAQAAQACACAAQf//AAAAIABB////4v/AAAEAAAAAAAAAAAANABoAGgABADIAAAVGArwAAwAAMyERITIFFPrsArwAAAEAMgAABUYCvAADAAAzIREhMgUU+uwCvAAAAAAKAH4AAQAAAAAAAQAYAAAAAQAAAAAAAgAHABgAAQAAAAAAAwAWAB8AAQAAAAAABAAgADUAAQAAAAAABgAeAFUAAwABBAkAAQAwAHMAAwABBAkAAgAOAKMAAwABBAkAAwAsALEAAwABBAkABABAAN0AAwABBAkABgA8AR1BdWRpdCBTeW50aGV0aWMgR2VvbWV0cnlSZWd1bGFyQXVkaXRTeW50aGV0aWNHZW9tZXRyeUF1ZGl0IFN5bnRoZXRpYyBHZW9tZXRyeSBSZWd1bGFyQXVkaXRTeW50aGV0aWNHZW9tZXRyeS1SZWd1bGFyAEEAdQBkAGkAdAAgAFMAeQBuAHQAaABlAHQAaQBjACAARwBlAG8AbQBlAHQAcgB5AFIAZQBnAHUAbABhAHIAQQB1AGQAaQB0AFMAeQBuAHQAaABlAHQAaQBjAEcAZQBvAG0AZQB0AHIAeQBBAHUAZABpAHQAIABTAHkAbgB0AGgAZQB0AGkAYwAgAEcAZQBvAG0AZQB0AHIAeQAgAFIAZQBnAHUAbABhAHIAQQB1AGQAaQB0AFMAeQBuAHQAaABlAHQAaQBjAEcAZQBvAG0AZQB0AHIAeQAtAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAACQAAw==', 'base64')
+        let requested, release
+        const fontRequested = new Promise(resolve => { requested = resolve })
+        const gate = new Promise(resolve => { release = resolve })
+        await page.route('**/audit-synthetic.ttf', async route => {
+          requested()
+          await gate
+          await route.fulfill({ contentType: 'font/ttf', body: font })
+        })
+        await page.evaluate(explicit => {
+          const style = document.createElement('style')
+          style.textContent = `@font-face { font-family: AuditSynthetic; src: url('/audit-synthetic.ttf') format('truetype'); font-display: swap; }
+            @container (min-width: 180px) { .font-span-text { font-family: AuditSynthetic, monospace !important; } }`
+          document.head.append(style)
+          const container = document.createElement('section')
+          container.style.width = '320px'
+          document.body.append(container)
+          const card = document.createElement('article')
+          card.style.containerType = 'inline-size'
+          const image = document.createElement('img')
+          image.style.cssText = 'display:block;width:100%;height:auto'
+          image.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"/>')
+          const text = document.createElement('div')
+          text.className = 'font-span-text'
+          text.textContent = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+          text.style.cssText = 'font:20px/20px monospace;overflow-wrap:anywhere'
+          card.append(image, text)
+          const grid = new Masonry(container, { columnWidth: 100, gap: 10, contentLoadTimeout: 10_000, transitionDuration: 0, fadeInDuration: 0 })
+          const state = globalThis.fontSpan = { grid, card, text, container, published: [], settled: false }
+          grid.on('layout:complete', event => state.published.push({ height: event.containerHeight,
+            loaded: document.fonts.check('20px AuditSynthetic', 'A'), actual: card.getBoundingClientRect().height }))
+          state.operation = grid.append([{ id: 'font', element: card, ...(explicit ? { colSpan: 2 } : {}) }]).then(() => { state.settled = true })
+        }, explicit)
+        try {
+          await Promise.race([fontRequested, new Promise((_, reject) => {
+            const timer = setTimeout(() => reject(new Error('Expected the final-width font request')), 5000)
+            fontRequested.then(() => clearTimeout(timer))
+          })])
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+          assert.deepEqual(await page.evaluate(() => ({ settled: fontSpan.settled, count: fontSpan.grid.getItems().length,
+            layouts: fontSpan.published.length, width: fontSpan.card.getBoundingClientRect().width })),
+          { settled: false, count: 0, layouts: 0, width: 210 })
+          release()
+          await page.evaluate(() => fontSpan.operation)
+          const result = await page.evaluate(() => ({ loaded: document.fonts.check('20px AuditSynthetic','A'),
+            width: fontSpan.card.getBoundingClientRect().width, height: fontSpan.card.getBoundingClientRect().height,
+            extent: fontSpan.container.getBoundingClientRect().height, publications: fontSpan.published,
+            span: fontSpan.grid.getItems()[0].colSpan }))
+          assert.equal(result.loaded, true)
+          assert.equal(result.width, 210)
+          assert.equal(result.span, 2)
+          assert.ok(Math.abs(result.height - result.extent) < 0.1)
+          assert.deepEqual(result.publications, [{ height: result.extent, loaded: true, actual: result.height }])
+        } finally {
+          release()
+          await page.evaluate(async () => { await fontSpan.operation; fontSpan.grid.destroy(); fontSpan.container.remove() })
+        }
+      })
+    })
+
     test('CSS transforms do not change the number or CSS width of columns', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {
