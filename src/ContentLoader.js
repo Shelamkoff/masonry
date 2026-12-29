@@ -116,7 +116,9 @@ export class ContentLoader {
 
   #waitForEvents(target, eventNames, signal) {
     return new Promise(resolve => {
+      let settled = false
       const done = () => {
+        settled = true
         for (const eventName of eventNames) {
           target.removeEventListener(eventName, done)
         }
@@ -130,7 +132,8 @@ export class ContentLoader {
       try {
         for (const eventName of eventNames) {
           target.addEventListener(eventName, done, { once: true })
-          if (signal.aborted) return done()
+          // A synchronous media event may settle before registration returns.
+          if (settled || signal.aborted) return done()
         }
         signal.addEventListener('abort', done, { once: true })
       } catch {

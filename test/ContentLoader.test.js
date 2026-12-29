@@ -344,3 +344,26 @@ test('cancellation while obtaining the font set does not read readiness after di
   })
   await loader.waitForContent(ownerDocument.createElement('article'))
 })
+
+test('synchronously loaded media releases listeners while the card still waits for fonts', async t => {
+  const loader = new ContentLoader()
+  const ownerDocument = document.implementation.createHTMLDocument('card')
+  let finishFonts
+  const ready = new Promise(resolve => { finishFonts = resolve })
+  Object.defineProperty(ownerDocument, 'fonts', { value: { ready } })
+  const image = ownerDocument.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  const add = image.addEventListener.bind(image)
+  t.mock.method(image, 'addEventListener', (name, listener, options) => {
+    add(name, listener, options)
+    if (name === 'load') image.dispatchEvent(new dom.window.Event('load'))
+  })
+  const count = trackListeners(image, t)
+  const pending = loader.waitForContent(image)
+  try {
+    assert.equal(count(), 0)
+  } finally {
+    finishFonts()
+    await pending
+  }
+})
