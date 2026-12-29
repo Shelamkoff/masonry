@@ -639,17 +639,23 @@ export class Masonry {
       throw new TypeError('Masonry options must be an object')
     }
 
+    // Optional numeric defaults apply only to omitted values. An explicit
+    // null must reach the same finite-number validation as other invalid
+    // numeric inputs. Read each structural option exactly once.
+    const numericOption = name => {
+      const value = options[name]
+      return value === undefined ? DEFAULTS[name] : value
+    }
     const normalized = {
       columnWidth: options.columnWidth,
       layoutMode: options.layoutMode ?? DEFAULTS.layoutMode,
       autoColSpan: options.autoColSpan ?? DEFAULTS.autoColSpan,
-      gap: options.gap ?? DEFAULTS.gap,
-      transitionDuration: options.transitionDuration ?? DEFAULTS.transitionDuration,
+      gap: numericOption('gap'),
+      transitionDuration: numericOption('transitionDuration'),
       transitionEasing: options.transitionEasing ?? DEFAULTS.transitionEasing,
-      fadeInDuration: options.fadeInDuration ?? DEFAULTS.fadeInDuration,
-      infiniteScrollThreshold:
-        options.infiniteScrollThreshold ?? DEFAULTS.infiniteScrollThreshold,
-      contentLoadTimeout: options.contentLoadTimeout ?? DEFAULTS.contentLoadTimeout,
+      fadeInDuration: numericOption('fadeInDuration'),
+      infiniteScrollThreshold: numericOption('infiniteScrollThreshold'),
+      contentLoadTimeout: numericOption('contentLoadTimeout'),
       loadMore: options.loadMore,
     }
 

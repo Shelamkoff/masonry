@@ -93,8 +93,9 @@ gutters, and CSS transforms are accounted for without changing column sizing.
 | `infiniteScrollThreshold` | `number` | `200` | Preload distance for `loadMore` |
 | `loadMore` | `() => boolean \| void \| Promise<boolean \| void>` | — | Enables infinite loading; return `false` at the end |
 
-All numeric options must be finite. Dimensions and durations cannot be
-negative; `columnWidth` must be greater than zero.
+All numeric options must be finite. Optional numeric defaults apply when
+omitted or `undefined`; explicit `null` is invalid. Dimensions and durations
+cannot be negative; `columnWidth` must be greater than zero.
 
 ## Item data
 

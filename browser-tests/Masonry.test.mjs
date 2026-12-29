@@ -175,6 +175,60 @@ for (const name of names) {
       }
     }
 
+    test('explicit null numeric options reject before native host changes, and valid defaults remain usable', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const fields = ['gap', 'transitionDuration', 'fadeInDuration', 'infiniteScrollThreshold', 'contentLoadTimeout']
+          const invalid = []
+          for (const field of ['columnWidth', ...fields]) {
+            const host = document.createElement('section')
+            host.style.cssText = 'width:320px;height:7px;position:static'
+            host.className = 'existing-host'
+            const child = host.appendChild(document.createElement('article'))
+            document.body.append(host)
+            const original = host.style.cssText
+            let grid, error
+            try { grid = new Masonry(host, { columnWidth: 100, [field]: null }) }
+            catch (reason) { error = { name: reason.name, message: reason.message } }
+            invalid.push({ field, error, untouched: host.style.cssText === original && host.className === 'existing-host' &&
+              host.children.length === 1 && child.parentElement === host })
+            grid?.destroy()
+            host.remove()
+          }
+          const valid = []
+          for (const value of [undefined, 0, 10]) {
+            const host = document.createElement('section')
+            host.style.width = '320px'
+            document.body.append(host)
+            const options = { columnWidth: 100, layoutMode: null, autoColSpan: null, transitionEasing: null }
+            const reads = fields.map(() => 0)
+            for (const [index, field] of fields.entries()) {
+              Object.defineProperty(options, field, { get() { reads[index]++; return value } })
+            }
+            const grid = new Masonry(host, options)
+            try {
+              await grid.append(['a', 'b', 'c'].map(id => ({ id, element: document.createElement('article'), height: 20, colSpan: 1 })))
+              const first = host.children[0].getBoundingClientRect()
+              const second = host.children[1].getBoundingClientRect()
+              valid.push({ value: value ?? 'omitted', reads, count: grid.getColumnCount(), distance: second.left - first.left })
+            } finally { grid.destroy(); host.remove() }
+          }
+          return { invalid, valid }
+        })
+        for (const item of result.invalid) {
+          assert.equal(item.error?.name, 'RangeError', item.field)
+          assert.match(item.error.message, new RegExp(item.field))
+          assert.equal(item.untouched, true, item.field)
+        }
+        for (const item of result.valid) {
+          assert.deepEqual(item.reads, [1, 1, 1, 1, 1])
+          assert.equal(item.count, item.value === 'omitted' ? 2 : 3)
+          const expected = item.value === 'omitted' ? 168 : item.value === 0 ? 320 / 3 : 110
+          assert.ok(Math.abs(item.distance - expected) < 0.05, JSON.stringify(item))
+        }
+      })
+    })
+
     test('owns layout, cards and teardown in an iframe container', async () => {
       await check(async page => {
         const observation = await page.evaluate(async () => {

@@ -244,6 +244,54 @@ test('validates containers, options, and item descriptors', () => {
   masonry.destroy()
 })
 
+const optionalNumericOptions = [
+  'gap', 'transitionDuration', 'fadeInDuration', 'infiniteScrollThreshold', 'contentLoadTimeout',
+]
+for (const name of optionalNumericOptions) test(`numeric option ${name} rejects explicit null before acquiring the host`, () => {
+  const { container } = createContainer(320)
+  const child = container.appendChild(card('owned by host'))
+  container.className = 'existing-host'
+  container.style.cssText = 'height:7px;position:static'
+  const original = container.style.cssText
+  const resizes = FakeResizeObserver.instances.length
+  const intersections = FakeIntersectionObserver.instances.length
+  let reads = 0
+  try {
+    for (const value of [null, NaN, Infinity, -1, false, '0']) {
+      const options = { columnWidth: 100, get [name]() { reads++; return value } }
+      let unexpected
+      try {
+        assert.throws(() => { unexpected = new Masonry(container, options) }, { name: 'RangeError', message: new RegExp(name) })
+      } finally { unexpected?.destroy() }
+      assert.equal(container.className, 'existing-host')
+      assert.equal(container.style.cssText, original)
+      assert.equal(container.children.length, 1)
+      assert.equal(child.parentElement, container)
+      assert.equal(FakeResizeObserver.instances.length, resizes)
+      assert.equal(FakeIntersectionObserver.instances.length, intersections)
+    }
+    assert.equal(reads, 6, 'each supplied option is read once')
+  } finally { container.remove() }
+})
+
+for (const value of [undefined, 0, 10]) test(`numeric defaults preserve ${String(value)} and single getter reads`, async () => {
+  const { container } = createContainer(320)
+  const reads = Object.fromEntries(optionalNumericOptions.map(name => [name, 0]))
+  const options = { columnWidth: 100, layoutMode: null, autoColSpan: null, transitionEasing: null }
+  for (const name of optionalNumericOptions) {
+    Object.defineProperty(options, name, { get() { reads[name]++; return value } })
+  }
+  const grid = new Masonry(container, options)
+  try {
+    await grid.append(['a', 'b', 'c'].map(id => ({ id, element: card(id), height: 20, colSpan: 1 })))
+    assert.deepEqual(reads, Object.fromEntries(optionalNumericOptions.map(name => [name, 1])))
+    assert.equal(grid.getColumnCount(), value === undefined ? 2 : 3)
+    const expected = value === undefined ? 168 : value === 0 ? 320 / 3 : 110
+    const second = container.querySelectorAll('.masonry-item')[1]
+    assert.equal(second.style.transform, `translate3d(${expected}px, 0px, 0)`)
+  } finally { grid.destroy(); container.remove() }
+})
+
 test('scroll:loadmore has no arguments and scroll:error receives the rejected value', async () => {
   const { container } = createContainer()
   const error = new Error('Failed to load')
