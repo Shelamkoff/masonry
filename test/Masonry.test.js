@@ -171,6 +171,43 @@ test('destroy is idempotent, unwraps items, and restores container state', async
   assert.throws(() => masonry.layout(), /destroyed/)
 })
 
+test('destroy unwraps detached custom cards and still restores the surviving grid', async () => {
+  const { container } = createContainer(200)
+  container.style.cssText = 'height:5px!important;position:absolute!important'
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10 })
+  const failure = new Error('card removal hook rejected')
+  dom.window.customElements.define('grid-detached-remove-card', class extends dom.window.HTMLElement {
+    remove() { throw failure }
+  })
+  const first = document.createElement('grid-detached-remove-card')
+  const second = card('survivor')
+  const moved = card('moved')
+  const destination = document.createElement('aside')
+  try {
+    await grid.append([
+      { id: 'first', element: first, height: 50, colSpan: 1 },
+      { id: 'second', element: second, height: 25, colSpan: 1 },
+      { id: 'moved', element: moved, height: 30, colSpan: 1 },
+    ])
+    first.parentElement.remove()
+    destination.appendChild(moved)
+    assert.doesNotThrow(() => grid.destroy())
+    assert.equal(first.parentNode, null)
+    assert.equal(second.parentNode, container)
+    assert.equal(moved.parentNode, destination)
+    assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+    assert.equal(container.style.height, '5px')
+    assert.equal(container.style.position, 'absolute')
+    assert.equal(container.style.getPropertyPriority('height'), 'important')
+    assert.equal(container.style.getPropertyPriority('position'), 'important')
+    assert.ok(!container.classList.contains('masonry-container'))
+    assert.doesNotThrow(() => grid.destroy())
+  } finally {
+    grid.destroy()
+    container.remove()
+  }
+})
+
 test('remove reindexes remaining items and validates ids', async () => {
   const { container } = createContainer()
   const masonry = new Masonry(container, { columnWidth: 200 })

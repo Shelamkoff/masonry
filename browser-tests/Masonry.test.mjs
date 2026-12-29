@@ -606,6 +606,48 @@ for (const name of names) {
       })
     })
 
+    test('destroy restores the grid after a custom card wrapper has been detached', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const container = document.createElement('section')
+          container.style.cssText = 'width:200px;height:7px!important;position:absolute!important'
+          const destination = document.createElement('aside')
+          document.body.append(container, destination)
+          customElements.define('masonry-detached-hook-card', class extends HTMLElement {
+            remove() { throw new Error('card removal hook rejected') }
+          })
+          const first = document.createElement('masonry-detached-hook-card')
+          const second = document.createElement('article')
+          const moved = document.createElement('article')
+          const grid = new Masonry(container, { columnWidth: 200 })
+          try {
+            await grid.append([
+              { id: 'first', element: first, height: 50, colSpan: 1 },
+              { id: 'second', element: second, height: 25, colSpan: 1 },
+              { id: 'moved', element: moved, height: 30, colSpan: 1 },
+            ])
+            first.parentElement.remove()
+            destination.append(moved)
+            grid.destroy()
+            grid.destroy()
+            return { detached: first.parentNode === null, survivor: second.parentNode === container,
+              moved: moved.parentNode === destination, wrappers: container.querySelectorAll('.masonry-item').length,
+              height: container.style.height, position: container.style.position,
+              heightPriority: container.style.getPropertyPriority('height'),
+              positionPriority: container.style.getPropertyPriority('position'),
+              containerClass: container.classList.contains('masonry-container') }
+          } finally {
+            grid.destroy()
+            container.remove()
+            destination.remove()
+          }
+        })
+        assert.deepEqual(result, { detached: true, survivor: true, moved: true, wrappers: 0,
+          height: '7px', position: 'absolute', heightPriority: 'important',
+          positionPriority: 'important', containerClass: false })
+      })
+    })
+
     test('repeated teardown restores elements and leaves no wrappers or sentinels', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {

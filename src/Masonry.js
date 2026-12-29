@@ -515,7 +515,7 @@ export class Masonry {
     for (const item of this.#items) {
       if (item.data.element.parentNode === item.wrapper) {
         if (item.wrapper.parentNode) item.wrapper.replaceWith(item.data.element)
-        else item.data.element.remove()
+        else item.wrapper.removeChild(item.data.element)
       }
       item.wrapper.remove()
     }
