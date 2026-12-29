@@ -11,6 +11,14 @@ const gridWrappers = new WeakSet()
 // resets the claim on each dispatch, including synchronous Event reuse.
 const claimedGridClicks = new WeakSet()
 const LAYOUT_MODES = new Set(['masonry', 'row', 'column'])
+// Validate actual DOM ownership, including a supplied element in a shadow
+// tree. A shadow root's host is its owner, not a visual slot assignment.
+function shadowIncludingParent(element) {
+  if (element.parentElement) return element.parentElement
+  const root = element.getRootNode()
+  return root?.nodeType === 11 ? root.host ?? null : null
+}
+
 const DEFAULTS = {
   layoutMode: 'masonry',
   autoColSpan: true,
@@ -726,8 +734,12 @@ export class Masonry {
       ...this.#reservedElements,
       ...batch.map(item => item.element),
     ])
+    const containerAncestors = new Set()
+    for (let ancestor = this.#container; ancestor; ancestor = shadowIncludingParent(ancestor)) {
+      containerAncestors.add(ancestor)
+    }
     for (const { element } of batch) {
-      if (element.contains(this.#container)) {
+      if (containerAncestors.has(element)) {
         throw new TypeError('Masonry items cannot be the container or its ancestors')
       }
       if (this.#ownedWrappers.has(element)) {
@@ -735,7 +747,7 @@ export class Masonry {
       }
     }
     for (const element of elements) {
-      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      for (let parent = shadowIncludingParent(element); parent; parent = shadowIncludingParent(parent)) {
         if (elements.has(parent)) {
           throw new TypeError('Masonry items cannot contain nested item elements')
         }

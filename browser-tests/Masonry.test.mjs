@@ -215,6 +215,123 @@ for (const name of names) {
     })
 
 
+
+    test('same-instance nested items reject before reparenting in light and shadow DOM', async () => {
+      await check(async page => {
+        const results = await page.evaluate(async () => {
+          const rows = []
+          for (const mode of ['light', 'open', 'closed']) {
+            for (const order of ['host-first', 'child-first', 'existing-host']) {
+              const container = document.body.appendChild(document.createElement('section'))
+              container.style.width = '320px'
+              const source = document.body.appendChild(document.createElement('section'))
+              const host = source.appendChild(document.createElement('article'))
+              const root = mode === 'light' ? host : host.attachShadow({ mode })
+              const child = root.appendChild(document.createElement('article'))
+              const grid = new Masonry(container, { columnWidth: 100, gap: 0, autoColSpan: false })
+              const data = (id, element) => ({ id, element, height: 20, colSpan: 1 })
+              const outer = data('host', host), inner = data('child', child)
+              try {
+                if (order === 'existing-host') await grid.append([outer])
+                const before = host.parentNode
+                const batch = order === 'existing-host' ? [inner] :
+                  order === 'host-first' ? [outer, inner] : [inner, outer]
+                let error, synchronous = false
+                try {
+                  let operation
+                  try { operation = grid.append(batch) }
+                  catch (cause) { synchronous = true; throw cause }
+                  await operation
+                } catch (cause) { error = [cause.name, cause.message] }
+                const retained = grid.getItems().map(item => item.id)
+                const original = host.parentNode === before && child.parentNode === root
+                // A disjoint card can still be appended after the rejection.
+                const next = document.createElement('article')
+                await grid.append([data('next', next)])
+                rows.push({ mode, order, error, synchronous, original, retained,
+                  wrappers: container.querySelectorAll(':scope > .masonry-item').length,
+                  ids: grid.getItems().map(item => item.id) })
+              } finally { grid.destroy(); source.remove(); container.remove() }
+            }
+          }
+          return rows
+        })
+        for (const row of results) {
+          const retained = row.order === 'existing-host' ? ['host'] : []
+          assert.deepEqual(row, { mode: row.mode, order: row.order,
+            error: ['TypeError', 'Masonry items cannot contain nested item elements'], synchronous: true,
+            original: true, retained, wrappers: retained.length + 1, ids: [...retained, 'next'] },
+          row.mode + ' / ' + row.order)
+        }
+      })
+    })
+
+    test('container shadow-host ancestors reject without disconnecting the caller element', async () => {
+      await check(async page => {
+        const rows = await page.evaluate(async () => {
+          customElements.define('grid-ancestor-owner', class extends HTMLElement {
+            connectedCallback() { this.connections = (this.connections ?? 0) + 1 }
+            disconnectedCallback() { this.disconnections = (this.disconnections ?? 0) + 1 }
+          })
+          const rows = []
+          for (const mode of ['light', 'open', 'closed']) {
+            const host = document.body.appendChild(document.createElement('grid-ancestor-owner'))
+            const root = mode === 'light' ? host : host.attachShadow({ mode })
+            const container = root.appendChild(document.createElement('section'))
+            container.style.width = '320px'
+            const grid = new Masonry(container, { columnWidth: 100, gap: 0, autoColSpan: false })
+            try {
+              let error, synchronous = false
+              try {
+                let operation
+                try { operation = grid.append([{ id: 'ancestor', element: host, height: 20, colSpan: 1 }]) }
+                catch (cause) { synchronous = true; throw cause }
+                await operation
+              } catch (cause) { error = [cause.name, cause.message] }
+              rows.push({ mode, error, synchronous, connected: host.isConnected, connections: host.connections,
+                disconnections: host.disconnections ?? 0, original: container.parentNode === root,
+                count: grid.getItems().length, wrappers: container.children.length })
+            } finally { grid.destroy(); host.remove() }
+          }
+          return rows
+        })
+        for (const row of rows) assert.deepEqual(row, { mode: row.mode,
+          error: ['TypeError', 'Masonry items cannot be the container or its ancestors'], synchronous: true,
+          connected: true, connections: 1, disconnections: 0, original: true, count: 0, wrappers: 0 })
+      })
+    })
+
+    test('independent grids may still own their own light and shadow nested items', async () => {
+      await check(async page => {
+        const rows = await page.evaluate(async () => {
+          const rows = []
+          for (const mode of ['light', 'open', 'closed']) {
+            const container = document.body.appendChild(document.createElement('section'))
+            container.style.width = '320px'
+            const host = document.createElement('article')
+            const root = mode === 'light' ? host : host.attachShadow({ mode })
+            const innerContainer = root.appendChild(document.createElement('section'))
+            innerContainer.style.width = '100px'
+            const card = document.createElement('article')
+            const outer = new Masonry(container, { columnWidth: 100, gap: 0, autoColSpan: false })
+            let inner
+            try {
+              await outer.append([{ id: 'outer', element: host, height: 40, colSpan: 1 }])
+              inner = new Masonry(innerContainer, { columnWidth: 100, gap: 0, autoColSpan: false })
+              await inner.append([{ id: 'inner', element: card, height: 20, colSpan: 1 }])
+              rows.push({ mode, outer: outer.getItems().map(item => item.id),
+                inner: inner.getItems().map(item => item.id), preserved: innerContainer.parentNode === root,
+                mounted: card.parentNode?.parentNode === innerContainer })
+            } finally { inner?.destroy(); outer.destroy(); container.remove() }
+          }
+          return rows
+        })
+        assert.deepEqual(rows, ['light', 'open', 'closed'].map(mode => ({
+          mode, outer: ['outer'], inner: ['inner'], preserved: true, mounted: true,
+        })))
+      })
+    })
+
     test('all layout modes keep mixed-height cards inside the grid without overlap', async () => {
       await check(async page => {
         const failures = await page.evaluate(async () => {

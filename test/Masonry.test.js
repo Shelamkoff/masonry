@@ -1550,3 +1550,34 @@ for (const exhausted of [false, true]) test(`font activation ${exhausted ? 'can 
     container.remove()
   }
 })
+
+test('shadow-including validation rechecks queued items before moving their elements', async () => {
+  for (const mode of ['open', 'closed']) {
+    const { container } = createContainer()
+    const source = document.body.appendChild(document.createElement('section'))
+    const host = source.appendChild(card('outer'))
+    const root = host.attachShadow({ mode })
+    const child = source.appendChild(card('inner'))
+    const earlier = card('earlier')
+    const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false })
+    const data = (id, element) => ({ id, element, height: 20, colSpan: 1 })
+    try {
+      // Both elements were disjoint when reserved. The earlier layout's
+      // callback moves the child into the host before the queued transaction
+      // starts, so placement must be validated again at execution.
+      grid.once('layout:complete', () => root.appendChild(child))
+      const first = grid.append([data('earlier', earlier)])
+      const second = grid.append([data('host', host), data('child', child)])
+      await first
+      await assert.rejects(second, /cannot contain nested item elements/)
+      assert.equal(host.parentNode, source)
+      assert.equal(child.parentNode, root)
+      assert.deepEqual(grid.getItems().map(item => item.id), ['earlier'])
+      assert.equal(container.querySelectorAll(':scope > .masonry-item').length, 1)
+      // No reservations from the rejected batch survive its settlement.
+      child.remove()
+      await grid.append([data('host', host), data('child', child)])
+      assert.deepEqual(grid.getItems().map(item => item.id), ['earlier', 'host', 'child'])
+    } finally { grid.destroy(); source.remove(); container.remove() }
+  }
+})
