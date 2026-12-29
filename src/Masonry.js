@@ -31,6 +31,7 @@ export class Masonry {
   #contentLoader
   #infiniteScroll = null
   #loadGeneration = 0
+  #layoutRevision = 0
   #resizeObserver
   #contentBoxObserver
   #debouncedLayout
@@ -404,15 +405,22 @@ export class Masonry {
 
   layout() {
     this.#assertActive()
-    this.#containerMetrics = this.#measureContainer()
-    this.#containerWidth = this.#containerMetrics.width
+    // DOM measurements can synchronously trigger another layout or teardown.
+    // Only the most recent pass may publish its measurements.
+    const revision = ++this.#layoutRevision
+    const metrics = this.#measureContainer()
+    if (revision !== this.#layoutRevision) return
+    this.#containerMetrics = metrics
+    this.#containerWidth = metrics.width
     if (!Number.isFinite(this.#containerWidth) || this.#containerWidth <= 0) return
     const columnCount = this.getColumnCount()
     for (const item of this.#items) {
       if (this.#autoSpanWrappers.has(item.wrapper)) {
-        item.data.colSpan = this.#detectColSpan(
+        const span = this.#detectColSpan(
           item.data.element, this.#options.columnWidth, columnCount,
         )
+        if (revision !== this.#layoutRevision) return
+        item.data.colSpan = span
       }
     }
 
@@ -431,6 +439,7 @@ export class Masonry {
     for (const item of first.items) {
       if (item.data.height === undefined) {
         const measured = item.wrapper.offsetHeight
+        if (revision !== this.#layoutRevision) return
         if (measured !== item.renderedHeight) {
           item.renderedHeight = measured
           needsSecondPass = true
@@ -452,6 +461,8 @@ export class Masonry {
       item.wrapper.style.transform = `translate3d(${item.x + this.#containerMetrics.left}px, ${item.y + this.#containerMetrics.top}px, 0)`
     }
     this.#container.style.height = `${result.containerHeight + this.#containerMetrics.heightExtra}px`
+    // A custom container may react to the style attribute synchronously.
+    if (revision !== this.#layoutRevision) return
     this.#infiniteScroll?.updateSentinelPosition(result.containerHeight + this.#containerMetrics.top)
     this.emit('layout:complete', {
       containerHeight: result.containerHeight,
@@ -474,6 +485,7 @@ export class Masonry {
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
+    this.#layoutRevision += 1
     // Cleanup is one-shot. A throwing observer must not strand the other
     // resources or prevent restoration of user-owned elements and styles.
     const errors = []

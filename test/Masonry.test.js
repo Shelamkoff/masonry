@@ -1021,3 +1021,43 @@ test('a loaded page can rearm in a browser without Array.prototype.at', async t 
   assert.deepEqual(errors, [])
   assert.equal(reobserve.mock.callCount(), 1)
 })
+
+test('destroy during a height measurement keeps the original container styles', async () => {
+  const { container } = createContainer()
+  container.style.setProperty('height', '70px', 'important')
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const element = card('measured')
+  try {
+    await grid.append([{ id: 'measured', element }])
+    Object.defineProperty(element.parentNode, 'offsetHeight', {
+      get() { grid.destroy(); return 180 },
+    })
+    grid.layout()
+    assert.equal(container.style.height, '70px')
+    assert.equal(container.style.getPropertyPriority('height'), 'important')
+    assert.equal(element.parentNode, container)
+  } finally { grid.destroy(); container.remove() }
+})
+
+test('a nested layout during measurement supersedes stale heights and notifications', async () => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  const element = card('measured')
+  try {
+    await grid.append([{ id: 'measured', element }])
+    const heights = []
+    grid.on('layout:complete', event => heights.push(event.containerHeight))
+    let nested = false
+    Object.defineProperty(element.parentNode, 'offsetHeight', {
+      get() {
+        if (nested) return 90
+        nested = true
+        grid.layout()
+        return 40
+      },
+    })
+    grid.layout()
+    assert.deepEqual(heights, [90])
+    assert.equal(container.style.height, '90px')
+  } finally { grid.destroy(); container.remove() }
+})

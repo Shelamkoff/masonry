@@ -493,6 +493,31 @@ for (const name of names) {
       })
     })
 
+    test('a custom container can remove the last card during the height update', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          let grid
+          customElements.define('grid-host', class extends HTMLElement {
+            static observedAttributes = ['style']
+            attributeChangedCallback() {
+              if (this.style.height === '80px') grid.remove('card')
+            }
+          })
+          const container = document.createElement('grid-host')
+          container.style.cssText = 'display:block;width:620px'
+          document.body.appendChild(container)
+          grid = new Masonry(container, { columnWidth: 200, loadMore: () => false })
+          const heights = []
+          grid.on('layout:complete', event => heights.push(event.containerHeight))
+          try {
+            await grid.append([{ id: 'card', element: document.createElement('article'), height: 80, colSpan: 1 }])
+            return { heights, top: container.querySelector('.masonry-sentinel').style.top }
+          } finally { grid.destroy() }
+        })
+        assert.deepEqual(result, { heights: [0], top: '0px' })
+      })
+    })
+
     test('repeated teardown restores elements and leaves no wrappers or sentinels', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {
