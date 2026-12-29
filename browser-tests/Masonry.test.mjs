@@ -29,7 +29,8 @@ for (const [name, files] of [
 // Use a real same-origin HTTP response for the font gate, not Playwright's
 // request interception. The browser sees exactly the normal fixture and
 // modules, while only the synthetic font stays pending until release.
-async function createFontFixture(font) {
+const syntheticFont = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkUARr8AAAEoAAAAYGNtYXAAdQBbAAABlAAAADxnbHlmO307ewAAAdgAAAA0aGVhZDNBsy4AAACsAAAANmhoZWEImgWuAAAA5AAAACRobXR4DqYAZAAAAYgAAAAMbG9jYQAaACcAAAHQAAAACG1heHAABQAGAAABCAAAACBuYW1lyTXftAAAAgwAAAHXcG9zdAApAAMAAAPkAAAAKAABAAAAAQAAe7Rh6F8PPPUAAwPoAAAAAOdZt8kAAAAA51m3yQAyAAAFRgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAXcADIAlgVGAAEAAAAAAAAAAAAAAAAAAAADAAEAAAADAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwTiAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwAAACAAQQMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAF3AAyBdwAMgLuAAAAAAACAAAAAwAAABQAAwABAAAAFAAEACgAAAAGAAQAAQACACAAQf//AAAAIABB////4v/AAAEAAAAAAAAAAAANABoAGgABADIAAAVGArwAAwAAMyERITIFFPrsArwAAAEAMgAABUYCvAADAAAzIREhMgUU+uwCvAAAAAAKAH4AAQAAAAAAAQAYAAAAAQAAAAAAAgAHABgAAQAAAAAAAwAWAB8AAQAAAAAABAAgADUAAQAAAAAABgAeAFUAAwABBAkAAQAwAHMAAwABBAkAAgAOAKMAAwABBAkAAwAsALEAAwABBAkABABAAN0AAwABBAkABgA8AR1BdWRpdCBTeW50aGV0aWMgR2VvbWV0cnlSZWd1bGFyQXVkaXRTeW50aGV0aWNHZW9tZXRyeUF1ZGl0IFN5bnRoZXRpYyBHZW9tZXRyeSBSZWd1bGFyQXVkaXRTeW50aGV0aWNHZW9tZXRyeS1SZWd1bGFyAEEAdQBkAGkAdAAgAFMAeQBuAHQAaABlAHQAaQBjACAARwBlAG8AbQBlAHQAcgB5AFIAZQBnAHUAbABhAHIAQQB1AGQAaQB0AFMAeQBuAHQAaABlAHQAaQBjAEcAZQBvAG0AZQB0AHIAeQBBAHUAZABpAHQAIABTAHkAbgB0AGgAZQB0AGkAYwAgAEcAZQBvAG0AZQB0AHIAeQAgAFIAZQBnAHUAbABhAHIAQQB1AGQAaQB0AFMAeQBuAHQAaABlAHQAaQBjAEcAZQBvAG0AZQB0AHIAeQAtAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAACQAAw==', 'base64')
+async function createFontFixture(font, { holdImage = false } = {}) {
   const paths = [
     '/browser-tests/fixture.html', '/browser-tests/fixture.js', '/styles/masonry.css',
     '/src/index.js', '/src/Masonry.js', '/src/LayoutEngine.js', '/src/ContentLoader.js', '/src/utils.js',
@@ -44,7 +45,20 @@ async function createFontFixture(font) {
   const fontRequested = new Promise(resolve => { requested = resolve })
   const gate = new Promise(resolve => { release = resolve })
   const responseState = { requested: 0, released: false, headersSent: false, ended: false, disconnected: false }
+  let imageRequest, releaseImage
+  const imageRequested = new Promise(resolve => { imageRequest = resolve })
+  const imageGate = new Promise(resolve => { releaseImage = resolve })
   const server = createServer((request, response) => {
+    if (holdImage && request.url === '/audit-image.svg') {
+      imageRequest()
+      void imageGate.then(() => {
+        if (response.destroyed) return
+        const image = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"/>'
+        response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Content-Length': Buffer.byteLength(image), 'Cache-Control': 'no-store' })
+        response.end(image)
+      })
+      return
+    }
     if (request.url === '/audit-synthetic.ttf') {
       responseState.requested++
       response.on('close', () => { if (!response.writableEnded) responseState.disconnected = true })
@@ -66,9 +80,11 @@ async function createFontFixture(font) {
   return {
     url: `http://127.0.0.1:${server.address().port}/browser-tests/fixture.html`,
     fontRequested, responseState,
+    imageRequested, releaseImage,
     release() { responseState.released = true; release() },
     async close() {
       release()
+      releaseImage()
       const closed = once(server, 'close')
       server.close()
       server.closeAllConnections()
@@ -925,7 +941,7 @@ for (const name of names) {
 
     for (const explicit of [false, true]) test(`font readiness at ${explicit ? 'explicit' : 'automatic'} final span precedes initial layout`, async () => {
       // Small locally generated test font: only a wide A glyph and space.
-      const font = Buffer.from('AAEAAAAKAIAAAwAgT1MvMkUARr8AAAEoAAAAYGNtYXAAdQBbAAABlAAAADxnbHlmO307ewAAAdgAAAA0aGVhZDNBsy4AAACsAAAANmhoZWEImgWuAAAA5AAAACRobXR4DqYAZAAAAYgAAAAMbG9jYQAaACcAAAHQAAAACG1heHAABQAGAAABCAAAACBuYW1lyTXftAAAAgwAAAHXcG9zdAApAAMAAAPkAAAAKAABAAAAAQAAe7Rh6F8PPPUAAwPoAAAAAOdZt8kAAAAA51m3yQAyAAAFRgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAXcADIAlgVGAAEAAAAAAAAAAAAAAAAAAAADAAEAAAADAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwTiAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwAAACAAQQMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAF3AAyBdwAMgLuAAAAAAACAAAAAwAAABQAAwABAAAAFAAEACgAAAAGAAQAAQACACAAQf//AAAAIABB////4v/AAAEAAAAAAAAAAAANABoAGgABADIAAAVGArwAAwAAMyERITIFFPrsArwAAAEAMgAABUYCvAADAAAzIREhMgUU+uwCvAAAAAAKAH4AAQAAAAAAAQAYAAAAAQAAAAAAAgAHABgAAQAAAAAAAwAWAB8AAQAAAAAABAAgADUAAQAAAAAABgAeAFUAAwABBAkAAQAwAHMAAwABBAkAAgAOAKMAAwABBAkAAwAsALEAAwABBAkABABAAN0AAwABBAkABgA8AR1BdWRpdCBTeW50aGV0aWMgR2VvbWV0cnlSZWd1bGFyQXVkaXRTeW50aGV0aWNHZW9tZXRyeUF1ZGl0IFN5bnRoZXRpYyBHZW9tZXRyeSBSZWd1bGFyQXVkaXRTeW50aGV0aWNHZW9tZXRyeS1SZWd1bGFyAEEAdQBkAGkAdAAgAFMAeQBuAHQAaABlAHQAaQBjACAARwBlAG8AbQBlAHQAcgB5AFIAZQBnAHUAbABhAHIAQQB1AGQAaQB0AFMAeQBuAHQAaABlAHQAaQBjAEcAZQBvAG0AZQB0AHIAeQBBAHUAZABpAHQAIABTAHkAbgB0AGgAZQB0AGkAYwAgAEcAZQBvAG0AZQB0AHIAeQAgAFIAZQBnAHUAbABhAHIAQQB1AGQAaQB0AFMAeQBuAHQAaABlAHQAaQBjAEcAZQBvAG0AZQB0AHIAeQAtAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAACQAAw==', 'base64')
+      const font = syntheticFont
       const fixture = await createFontFixture(font)
       try {
         await check(async page => {
@@ -1048,6 +1064,76 @@ for (const name of names) {
             } finally {
               await page.evaluate(() => { fontSpan.grid.destroy(); fontSpan.container.remove() })
             }
+          }
+        }, browser, fixture.url)
+      } finally { await fixture.close() }
+    })
+
+    for (const layoutMode of ['masonry', 'row', 'column']) test(`font readiness follows a container resize during pending media in ${layoutMode} mode`, async () => {
+      const fixture = await createFontFixture(syntheticFont, { holdImage: true })
+      const expectRequest = (request, label) => Promise.race([request, new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Expected ${label} request`)), 5000)
+        request.then(() => clearTimeout(timer))
+      })])
+      try {
+        await check(async page => {
+          await page.evaluate(layoutMode => {
+            const style = document.createElement('style')
+            style.textContent = `@font-face { font-family: AuditSynthetic; src: url('/audit-synthetic.ttf') format('truetype'); font-display: swap; }
+              @container (min-width: 180px) { .font-resized-text { font-family: AuditSynthetic, monospace !important; } }`
+            document.head.append(style)
+            const container = document.createElement('section')
+            container.style.width = '100px'
+            document.body.append(container)
+            const card = document.createElement('article')
+            card.style.containerType = 'inline-size'
+            const image = document.createElement('img')
+            image.style.cssText = 'display:block;width:100%;height:auto'
+            image.src = '/audit-image.svg'
+            const text = document.createElement('div')
+            text.className = 'font-resized-text'
+            text.textContent = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+            text.style.cssText = 'font:20px/20px monospace;overflow-wrap:anywhere'
+            card.append(image, text)
+            const grid = new Masonry(container, { columnWidth: 100, gap: 0, layoutMode, contentLoadTimeout: 10_000, transitionDuration: 0, fadeInDuration: 0 })
+            const state = globalThis.fontResize = { container, card, grid, published: [], settled: false }
+            grid.on('layout:complete', event => {
+              if (grid.getItems().length) state.published.push({ height: event.containerHeight,
+                loaded: document.fonts.check('20px AuditSynthetic', 'A'), actual: card.getBoundingClientRect().height })
+            })
+            state.operation = grid.append([{ id: 'resized', element: card, colSpan: 1 }]).then(() => { state.settled = true })
+          }, layoutMode)
+          try {
+            await expectRequest(fixture.imageRequested, 'held image')
+            await page.waitForFunction(() => fontResize.card.parentElement?.classList.contains('masonry-item'))
+            assert.equal(await page.evaluate(() => fontResize.card.getBoundingClientRect().width), 100)
+            await page.evaluate(() => { fontResize.container.style.width = '190px' })
+            fixture.releaseImage()
+            await expectRequest(fixture.fontRequested, 'resized card font')
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const held = await page.evaluate(() => ({ settled: fontResize.settled,
+              count: fontResize.grid.getItems().length, layouts: fontResize.published.length,
+              width: fontResize.card.getBoundingClientRect().width }))
+            assert.deepEqual(held, { settled: false, count: 0, layouts: 0, width: 190 })
+            assert.equal(fixture.responseState.released, false)
+            fixture.release()
+            await page.evaluate(() => fontResize.operation)
+            const result = await page.evaluate(() => ({ loaded: document.fonts.check('20px AuditSynthetic', 'A'),
+              width: fontResize.card.getBoundingClientRect().width, height: fontResize.card.getBoundingClientRect().height,
+              extent: fontResize.container.getBoundingClientRect().height, publications: fontResize.published }))
+            assert.equal(result.loaded, true)
+            assert.equal(result.width, 190)
+            assert.ok(Math.abs(result.height - result.extent) < 0.1)
+            // The resize debounce can publish an additional current layout.
+            // Every publication containing the new card must be font-ready.
+            assert.ok(result.publications.length > 0)
+            for (const event of result.publications) {
+              assert.deepEqual(event, { height: result.extent, loaded: true, actual: result.height })
+            }
+          } finally {
+            fixture.releaseImage()
+            fixture.release()
+            await page.evaluate(async () => { await fontResize.operation; fontResize.grid.destroy(); fontResize.container.remove() })
           }
         }, browser, fixture.url)
       } finally { await fixture.close() }

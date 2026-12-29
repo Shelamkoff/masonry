@@ -1551,6 +1551,162 @@ for (const exhausted of [false, true]) test(`font activation ${exhausted ? 'can 
   }
 })
 
+for (const layoutMode of ['masonry', 'row', 'column']) test(`resized measured width activates fonts before append publication in ${layoutMode} mode`, async () => {
+  const { container, setWidth } = createContainer(100)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 0, layoutMode, contentLoadTimeout: 60_000 })
+  const element = card('measured')
+  const ready = []
+  const widths = []
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      widths.push(element.parentElement.style.width)
+      return new Promise(resolve => ready.push(resolve))
+    },
+  } })
+  const layouts = []
+  grid.on('layout:complete', event => layouts.push(event))
+  let settled = false
+  const operation = grid.append([{ id: 'measured', element, colSpan: 1 }]).then(() => { settled = true })
+  try {
+    await flush()
+    assert.deepEqual(widths, ['100px'])
+    setWidth(190)
+    ready[0]()
+    await flush()
+    assert.deepEqual(widths, ['100px', '190px'])
+    assert.equal(settled, false)
+    assert.deepEqual(grid.getItems(), [])
+    assert.deepEqual(layouts, [])
+    // A later resize while the newly selected font is still pending also
+    // must use the current measured width, without publishing an old one.
+    setWidth(195)
+    ready[1]()
+    await flush()
+    assert.deepEqual(widths, ['100px', '190px', '195px'])
+    assert.equal(settled, false)
+    assert.deepEqual(grid.getItems(), [])
+    ready[2]()
+    await operation
+    assert.equal(element.parentElement.style.width, '195px')
+    assert.equal(layouts.length, 1)
+    assert.equal(grid.getItems().length, 1)
+  } finally {
+    grid.destroy()
+    ready.forEach(resolve => resolve())
+    await operation.catch(() => {})
+    delete document.fonts
+    container.remove()
+  }
+})
+
+test('successive resized font waits consume the same original timeout', async t => {
+  const { container, setWidth } = createContainer(100)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 0, contentLoadTimeout: 1000 })
+  const element = card('measured')
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const scheduled = []
+  const actualSetTimeout = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    if (ms > 0) scheduled.push(ms)
+    // The test advances the budget and releases readiness explicitly.
+    return actualSetTimeout(callback, ms > 0 ? 60_000 : ms, ...args)
+  })
+  const ready = []
+  const widths = []
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      widths.push(element.parentElement.style.width)
+      return new Promise(resolve => ready.push(resolve))
+    },
+  } })
+  const operation = grid.append([{ id: 'measured', element, colSpan: 1 }])
+  try {
+    await flush()
+    now = 400
+    setWidth(190)
+    ready[0]()
+    await flush()
+    now = 900
+    setWidth(195)
+    ready[1]()
+    await flush()
+    assert.deepEqual(scheduled, [1000, 600, 100])
+    now = 1100
+    setWidth(199)
+    ready[2]()
+    await operation
+    assert.deepEqual(widths, ['100px', '190px', '195px'])
+    assert.deepEqual(scheduled, [1000, 600, 100])
+    assert.equal(element.parentElement.style.width, '199px')
+  } finally {
+    grid.destroy()
+    ready.forEach(resolve => resolve())
+    await operation.catch(() => {})
+    delete document.fonts
+    container.remove()
+  }
+})
+
+for (const scenario of ['hidden', 'destroy', 'fixed']) test(`resize font readiness preserves ${scenario} lifecycle`, async () => {
+  const { container, setWidth } = createContainer(100)
+  const grid = new Masonry(container, { columnWidth: 100, gap: 0, contentLoadTimeout: 60_000 })
+  const origin = document.body.appendChild(document.createElement('aside'))
+  const element = origin.appendChild(card('measured'))
+  const fixed = origin.appendChild(card('fixed'))
+  const ready = []
+  const widths = []
+  Object.defineProperty(document, 'fonts', { configurable: true, value: {
+    get ready() {
+      widths.push(element.parentElement.style.width)
+      return new Promise(resolve => ready.push(resolve))
+    },
+  } })
+  const activation = []
+  const restore = observePendingFontLayout(container, grid, wrapper => activation.push(wrapper.dataset.masonryId))
+  const operation = grid.append([{ id: 'measured', element, colSpan: 1 }, { id: 'fixed', element: fixed, colSpan: 1, height: 20 }]).catch(error => error)
+  try {
+    await flush()
+    assert.deepEqual(widths, ['100px'])
+    setWidth(scenario === 'hidden' ? 0 : 190)
+    ready[0]()
+    await flush()
+    if (scenario === 'hidden') {
+      assert.equal(await operation, undefined)
+      assert.deepEqual(widths, ['100px'])
+      assert.equal(element.parentElement.style.width, '100px')
+      assert.equal(grid.getItems().length, 2)
+      setWidth(190)
+      grid.layout()
+      assert.equal(element.parentElement.style.width, '190px')
+    } else {
+      assert.deepEqual(widths, ['100px', '190px'])
+      assert.deepEqual(activation, ['measured'])
+      assert.equal(fixed.parentElement.style.width, '190px')
+      assert.deepEqual(grid.getItems(), [])
+      if (scenario === 'destroy') {
+        grid.destroy()
+        assert.match((await operation).message, /destroyed/)
+        assert.equal(element.parentElement, origin)
+        assert.equal(fixed.parentElement, origin)
+      } else {
+        ready[1]()
+        assert.equal(await operation, undefined)
+        assert.equal(grid.getItems().length, 2)
+        assert.equal(fixed.parentElement.style.width, '190px')
+      }
+    }
+  } finally {
+    restore()
+    grid.destroy()
+    ready.forEach(resolve => resolve())
+    await operation
+    delete document.fonts
+    origin.remove()
+    container.remove()
+  }
+})
+
 test('shadow-including validation rechecks queued items before moving their elements', async () => {
   for (const mode of ['open', 'closed']) {
     const { container } = createContainer()

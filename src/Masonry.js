@@ -309,7 +309,8 @@ export class Masonry {
         const initialSpan = this.#options.layoutMode === 'column'
           ? 1
           : Math.min(data.colSpan ?? 1, columnCount)
-        wrapper.style.width = `${initialSpan * actualWidth + (initialSpan - 1) * gap}px`
+        const width = initialSpan * actualWidth + (initialSpan - 1) * gap
+        wrapper.style.width = `${width}px`
         // Earlier custom element reactions or host preparation hooks can
         // change a reserved card's ancestry. Check the current move against
         // live ownership, and capture rollback coordinates only after those
@@ -319,7 +320,7 @@ export class Masonry {
         this.#assertActive()
         const originParent = data.element.parentNode
         const originNextSibling = data.element.nextSibling
-        created.push({ data, wrapper, originParent, originNextSibling, initialSpan })
+        created.push({ data, wrapper, originParent, originNextSibling, width })
         this.#ownedWrappers.add(wrapper)
         gridWrappers.add(wrapper)
         wrapper.appendChild(data.element)
@@ -347,43 +348,46 @@ export class Masonry {
           throw new Error('Masonry item was moved out of its wrapper while appending')
         }
       }
-      const changedFontEntries = []
-      for (const entry of created) {
-        const { data, wrapper } = entry
-        assertPendingEntry(entry)
+      const remainingContentTime = () => this.#options.contentLoadTimeout - (performance.now() - contentStarted)
+      let stagingWidth = containerWidth
+      while (true) {
+        // Media may have been pending across a container resize. Stage the
+        // current column geometry before selecting fonts, keeping the last
+        // measurable width if the host temporarily hides the container.
+        const { width } = this.#measureContainer()
+        this.#assertActive()
+        if (Number.isFinite(width) && width > 0) stagingWidth = width
+        const count = calculateColumnCount(stagingWidth, columnWidth, gap)
+        const column = (stagingWidth - (count - 1) * gap) / count
+        const changedFontEntries = []
 
-        if (data.colSpan === undefined) {
-          if (this.#options.autoColSpan && this.#options.layoutMode !== 'column') {
+        for (const entry of created) {
+          const { data, wrapper } = entry
+          assertPendingEntry(entry)
+
+          if (data.colSpan === undefined && this.#options.autoColSpan && this.#options.layoutMode !== 'column') {
             this.#autoSpanWrappers.add(wrapper)
           }
-          data.colSpan = this.#options.autoColSpan
-            ? this.#detectColSpan(data.element, columnWidth, columnCount)
-            : 1
+          if (data.colSpan === undefined || this.#autoSpanWrappers.has(wrapper)) {
+            const span = this.#options.autoColSpan
+              ? this.#detectColSpan(data.element, columnWidth, count)
+              : 1
+            assertPendingEntry(entry)
+            data.colSpan = span
+          }
+
+          const span = this.#options.layoutMode === 'column' ? 1 : Math.min(data.colSpan, count)
+          const width = span * column + (span - 1) * gap
+          if (data.height === undefined && width !== entry.width) changedFontEntries.push(entry)
+          entry.width = width
+          wrapper.style.width = `${width}px`
         }
 
-        const span = this.#options.layoutMode === 'column' ? 1 : Math.min(data.colSpan, columnCount)
-        const width = span * actualWidth + (span - 1) * gap
-        if (data.height === undefined && span !== entry.initialSpan) changedFontEntries.push(entry)
-        wrapper.style.width = `${width}px`
-
-        entry.layoutItem = {
-          data,
-          wrapper,
-          loadGeneration,
-          x: 0,
-          y: 0,
-          renderedWidth: width,
-          renderedHeight: data.height ?? 0,
-        }
-      }
-
-      // A width-dependent font (for example a container query) can first
-      // become active after an image expands its card to the final span.
-      // WebKit can retain the previous, fulfilled fonts.ready promise until
-      // layout is read. Activate the changed measured widths as one batch;
-      // discard these measurements and publish only after the font wait.
-      const remainingContentTime = () => this.#options.contentLoadTimeout - (performance.now() - contentStarted)
-      if (changedFontEntries.length > 0 && remainingContentTime() > 0) {
+        // A width-dependent font can become active after an automatic span
+        // expands or the container resizes, even when the span is unchanged.
+        // Activate changed measured widths as one batch. WebKit can retain
+        // the prior fulfilled fonts.ready promise until layout is read.
+        if (changedFontEntries.length === 0 || remainingContentTime() <= 0) break
         for (const entry of changedFontEntries) {
           assertPendingEntry(entry)
           if (remainingContentTime() <= 0) break
@@ -391,16 +395,23 @@ export class Masonry {
           assertPendingEntry(entry)
         }
         for (const entry of created) assertPendingEntry(entry)
-        // Layout readback also consumes the original budget. Do not start a
-        // second full timeout or reacquire media readiness.
+        // Layout readback and all later width changes share the original
+        // budget. Do not reacquire media readiness or start a new timeout.
         const remaining = remainingContentTime()
-        if (remaining > 0) {
-          await this.#contentLoader.waitForFonts(this.#container, remaining)
-          for (const entry of created) assertPendingEntry(entry)
-        }
+        if (remaining <= 0) break
+        await this.#contentLoader.waitForFonts(this.#container, remaining)
+        for (const entry of created) assertPendingEntry(entry)
       }
 
-      const layoutItems = created.map(entry => entry.layoutItem)
+      const layoutItems = created.map(({ data, wrapper, width }) => ({
+        data,
+        wrapper,
+        loadGeneration,
+        x: 0,
+        y: 0,
+        renderedWidth: width,
+        renderedHeight: data.height ?? 0,
+      }))
       // Finish fallible observer setup before publishing a layout or changing
       // the container height and scroll sentinel for this batch.
       for (const item of layoutItems) {
