@@ -951,6 +951,7 @@ export class Masonry {
   }
 
   #rollbackCreated(created) {
+    const origins = new Map(created.map(entry => [entry.data.element, entry]))
     for (const entry of [...created].reverse()) {
       const { data, wrapper, originParent, originNextSibling } = entry
       // A caller may have taken ownership of a pending element while media loaded.
@@ -962,9 +963,22 @@ export class Masonry {
       wrapper.removeChild(data.element)
       wrapper.remove()
       if (originParent) {
-        const reference = originNextSibling?.parentNode === originParent
-          ? originNextSibling
-          : null
+        let reference = originNextSibling
+        // A caller may retain the next card at a new destination. Follow
+        // that batch card's recorded successor only within the same origin
+        // parent, not a live chain in an unrelated caller-owned tree.
+        if (reference && reference.parentNode !== originParent) {
+          const visited = new Set()
+          while (reference && reference.parentNode !== originParent) {
+            const successor = origins.get(reference)
+            if (visited.has(reference) || successor?.originParent !== originParent) {
+              reference = null
+              break
+            }
+            visited.add(reference)
+            reference = successor.originNextSibling
+          }
+        }
         originParent.insertBefore(data.element, reference)
       }
     }

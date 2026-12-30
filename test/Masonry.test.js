@@ -477,6 +477,153 @@ test('rollback restores all cards when a card has a throwing public removal hook
   }
 })
 
+for (const order of [['a', 'pending', 'c'], ['c', 'pending', 'a'], ['pending', 'a', 'c']]) {
+  for (const moved of [['pending'], ['c'], ['pending', 'c']]) {
+    test(`failed append restores surviving sibling order (${order.join(',')}; moved ${moved.join(',')})`, async () => {
+      const { container } = createContainer(450)
+      const grid = new Masonry(container, { columnWidth: 140, gap: 10, autoColSpan: false, contentLoadTimeout: 5000 })
+      const source = document.createElement('aside'), destination = document.createElement('aside')
+      const before = card('before'), a = card('a'), pending = document.createElement('img'), c = card('c'), after = card('after')
+      const cards = { a, pending, c }
+      Object.defineProperty(pending, 'complete', { configurable: true, value: false })
+      source.append(before, a, pending, c, after)
+      let layouts = 0
+      grid.on('layout:complete', () => layouts++)
+      const operation = grid.append(order.map(id => ({ id, element: cards[id], colSpan: 1, ...(id === 'pending' ? {} : { height: 30 }) })))
+      try {
+        await flush()
+        for (const id of moved) destination.append(cards[id])
+        Object.defineProperty(pending, 'complete', { value: true })
+        pending.dispatchEvent(new dom.window.Event('load'))
+        await assert.rejects(operation, /moved out of its wrapper/)
+        const expected = [before, a, pending, c, after].filter(el => !moved.some(id => cards[id] === el))
+        assert.equal(source.childElementCount, expected.length)
+        assert.ok(expected.every((element, index) => source.children[index] === element), 'restore surviving node identities before the original live successor')
+        assert.equal(destination.childElementCount, moved.length)
+        assert.ok(moved.every((id, index) => destination.children[index] === cards[id]), 'caller retains the moved node identities')
+        assert.deepEqual(grid.getItems(), [])
+        assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+        assert.equal(layouts, 0)
+        await grid.append([{ id: 'a', element: a, height: 20, colSpan: 1 }])
+        assert.equal(grid.getItems()[0].element, a)
+        assert.equal(container.querySelectorAll('.masonry-item').length, 1)
+      } finally { grid.destroy(); container.remove() }
+    })
+  }
+}
+
+test('rollback does not chase a caller-owned anchor without a recorded successor in the same parent', async () => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false, contentLoadTimeout: 5000 })
+  const source = document.createElement('aside'), other = document.createElement('aside'), destination = document.createElement('aside')
+  const before = card('before'), a = card('a'), unrelated = card('unrelated'), after = card('after'), pending = document.createElement('img')
+  Object.defineProperty(pending, 'complete', { configurable: true, value: false })
+  source.append(before, a, unrelated, after)
+  other.append(pending)
+  try {
+    const operation = grid.append([{ id: 'a', element: a, height: 30, colSpan: 1 }, { id: 'pending', element: pending, colSpan: 1 }])
+    await flush()
+    destination.append(unrelated, pending)
+    Object.defineProperty(pending, 'complete', { value: true })
+    pending.dispatchEvent(new dom.window.Event('load'))
+    await assert.rejects(operation, /moved out of its wrapper/)
+    // The vanished unrelated anchor has no captured batch successor. Keep
+    // the previous append-at-end fallback and never follow its live tree.
+    assert.equal(source.childElementCount, 3)
+    assert.equal(source.children[0], before)
+    assert.equal(source.children[1], after)
+    assert.equal(source.children[2], a)
+    assert.equal(destination.children[0], unrelated)
+    assert.equal(destination.children[1], pending)
+    assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+    assert.deepEqual(grid.getItems(), [])
+  } finally { grid.destroy(); container.remove() }
+})
+
+test('rollback does not use a recorded successor from another origin parent', async () => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false, contentLoadTimeout: 5000 })
+  const source = document.createElement('aside'), other = document.createElement('aside'), destination = document.createElement('aside')
+  document.body.append(source, other, destination)
+  const before = card('before'), b = card('b'), after = card('after'), otherBefore = card('other-before'), otherAfter = card('other-after'), pending = document.createElement('img')
+  let armed = false
+  dom.window.customElements.define('grid-rollback-parent-card', class extends dom.window.HTMLElement {
+    disconnectedCallback() {
+      if (!armed) return
+      armed = false
+      other.insertBefore(b, otherAfter)
+    }
+  })
+  const a = document.createElement('grid-rollback-parent-card')
+  Object.defineProperty(pending, 'complete', { configurable: true, value: false })
+  source.append(before, a, b, after)
+  other.append(otherBefore, otherAfter, pending)
+  try {
+    armed = true
+    const operation = grid.append([{ id: 'a', element: a, height: 30, colSpan: 1 }, { id: 'b', element: b, height: 30, colSpan: 1 }, { id: 'pending', element: pending, colSpan: 1 }])
+    await flush()
+    assert.equal(armed, false)
+    destination.append(b, pending)
+    Object.defineProperty(pending, 'complete', { value: true })
+    pending.dispatchEvent(new dom.window.Event('load'))
+    await assert.rejects(operation, /moved out of its wrapper/)
+    assert.equal(source.childElementCount, 3)
+    assert.equal(source.children[0], before)
+    assert.equal(source.children[1], after)
+    assert.equal(source.children[2], a)
+    assert.equal(other.childElementCount, 2)
+    assert.equal(other.children[0], otherBefore)
+    assert.equal(other.children[1], otherAfter)
+    assert.equal(destination.children[0], b)
+    assert.equal(destination.children[1], pending)
+    assert.deepEqual(grid.getItems(), [])
+    assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+  } finally { grid.destroy(); source.remove(); other.remove(); destination.remove(); container.remove() }
+})
+
+test('rollback stops if reentrant caller moves formed a cycle in recorded successor history', async () => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, autoColSpan: false, contentLoadTimeout: 5000 })
+  const source = document.createElement('aside'), destination = document.createElement('aside')
+  document.body.append(source, destination)
+  const before = card('before'), retained = card('retained'), b = card('b'), after = card('after'), pending = document.createElement('img')
+  let armed = false
+  dom.window.customElements.define('grid-rollback-cycle-card', class extends dom.window.HTMLElement {
+    disconnectedCallback() {
+      if (!armed) return
+      armed = false
+      // a originally points to b; after this host move, b's next sibling
+      // when it is inserted into the grid is a. Both later leave the origin.
+      source.insertBefore(this, after)
+    }
+  })
+  const a = document.createElement('grid-rollback-cycle-card')
+  Object.defineProperty(pending, 'complete', { configurable: true, value: false })
+  source.append(before, retained, a, b, after, pending)
+  try {
+    armed = true
+    const operation = grid.append([
+      { id: 'retained', element: retained, colSpan: 1, height: 30 },
+      { id: 'a', element: a, colSpan: 1, height: 30 },
+      { id: 'b', element: b, colSpan: 1, height: 30 },
+      { id: 'pending', element: pending, colSpan: 1 },
+    ])
+    await flush()
+    assert.equal(armed, false)
+    assert.equal(a.parentNode, source)
+    destination.append(a, b)
+    Object.defineProperty(pending, 'complete', { value: true })
+    pending.dispatchEvent(new dom.window.Event('load'))
+    await assert.rejects(operation, /moved out of its wrapper/)
+    assert.equal(source.childElementCount, 4)
+    assert.ok([before, after, pending, retained].every((element, index) => source.children[index] === element))
+    assert.equal(destination.children[0], a)
+    assert.equal(destination.children[1], b)
+    assert.equal(container.querySelectorAll('.masonry-item').length, 0)
+    assert.deepEqual(grid.getItems(), [])
+  } finally { grid.destroy(); source.remove(); destination.remove(); container.remove() }
+})
+
 test('a card disconnected during append can destroy the grid without reconnecting inside it', async () => {
   const { container } = createContainer()
   const originalParent = document.createElement('aside')

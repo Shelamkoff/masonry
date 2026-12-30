@@ -1645,6 +1645,80 @@ for (const name of names) {
       })
     })
 
+    test('failed native append restores surviving batch siblings around caller-owned moves', async () => {
+      await check(async page => {
+        const results = await page.evaluate(async () => {
+          const rows = []
+          for (const realm of ['document', 'iframe']) {
+            for (const order of [['a', 'pending', 'c'], ['c', 'pending', 'a'], ['pending', 'a', 'c']]) {
+              for (const moved of [['pending'], ['c'], ['pending', 'c'], []]) {
+                const frame = document.createElement('iframe'), container = document.createElement('section'), destination = document.createElement('aside')
+                document.body.append(frame, container, destination)
+                const owner = realm === 'iframe' ? frame.contentDocument : document
+                const source = owner.createElement('aside')
+                owner.body.append(source)
+                container.style.width = '450px'
+                const node = (id, tag = 'article') => {
+                  const element = owner.createElement(tag)
+                  element.dataset.id = id
+                  return element
+                }
+                const before = node('before'), a = node('a'), pending = node('pending', 'img'), c = node('c'), after = node('after')
+                const cards = { a, pending, c }
+                Object.defineProperty(pending, 'complete', { configurable: true, value: false })
+                source.append(before, a, pending, c, after)
+                const grid = new Masonry(container, { columnWidth: 140, gap: 10, autoColSpan: false, transitionDuration: 0, fadeInDuration: 0, contentLoadTimeout: 5000 })
+                let layouts = 0
+                grid.on('layout:complete', () => layouts++)
+                try {
+                  const operation = grid.append(order.map(id => ({ id, element: cards[id], colSpan: 1, ...(id === 'pending' ? {} : { height: 30 }) })))
+                  await Promise.resolve()
+                  if (container.querySelectorAll('.masonry-item').length !== 3) throw new Error('Pending wrapper fixture failed')
+                  for (const id of moved) destination.append(cards[id])
+                  Object.defineProperty(pending, 'complete', { value: true })
+                  pending.dispatchEvent(new Event('load'))
+                  let failure = ''
+                  try { await operation } catch (error) { failure = error.message }
+                  const sourceIds = [...source.children].map(element => element.dataset.id)
+                  const destinationIds = [...destination.children].map(element => element.dataset.id)
+                  const expected = moved.length ? ['before', 'a', 'pending', 'c', 'after'].filter(id => !moved.includes(id)) : ['before', 'after']
+                  const row = { realm, order, moved, failure, sourceIds, destinationIds, expected,
+                    restoredOwner: [...source.children].every(element => element.ownerDocument === owner),
+                    movedIntact: moved.every(id => cards[id].parentNode === destination),
+                    items: grid.getItems().map(item => item.id), wrappers: container.querySelectorAll('.masonry-item').length, layouts }
+                  if (moved.length) {
+                    await grid.append([{ id: 'a', element: a, height: 20, colSpan: 1 }])
+                    row.retry = grid.getItems()[0]?.element === a && container.querySelectorAll('.masonry-item').length === 1
+                  }
+                  rows.push(row)
+                } finally { grid.destroy(); source.remove(); destination.remove(); container.remove(); frame.remove() }
+              }
+            }
+          }
+          return rows
+        })
+        assert.equal(results.length, 24)
+        for (const result of results) {
+          const label = JSON.stringify(result)
+          assert.deepEqual(result.sourceIds, result.expected, label)
+          assert.deepEqual(result.destinationIds, result.moved, label)
+          assert.equal(result.restoredOwner && result.movedIntact, true, label)
+          if (result.moved.length) {
+            assert.match(result.failure, /moved out of its wrapper/)
+            assert.deepEqual(result.items, [], label)
+            assert.equal(result.wrappers, 0, label)
+            assert.equal(result.layouts, 0, label)
+            assert.equal(result.retry, true, label)
+          } else {
+            assert.equal(result.failure, '', label)
+            assert.deepEqual(result.items, result.order, label)
+            assert.equal(result.wrappers, 3, label)
+            assert.equal(result.layouts, 1, label)
+          }
+        }
+      })
+    })
+
     test('rolling back a pending append restores custom elements without invoking their removal hook', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {
