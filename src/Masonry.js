@@ -962,7 +962,8 @@ export class Masonry {
       // Rollback undoes our own insertion, rather than asking a custom card to remove itself.
       wrapper.removeChild(data.element)
       wrapper.remove()
-      if (originParent) {
+      // A disconnect callback may already have adopted the card elsewhere.
+      if (originParent && data.element.parentNode === null) {
         let reference = originNextSibling
         // A caller may retain the next card at a new destination. Follow
         // that batch card's recorded successor only within the same origin

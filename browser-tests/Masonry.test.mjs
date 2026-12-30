@@ -1719,6 +1719,44 @@ for (const name of names) {
       })
     })
 
+    test('rollback respects a native disconnect callback that adopts the card', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const container = document.createElement('section')
+          container.style.width = '200px'
+          const origin = document.createElement('aside')
+          const destination = document.createElement('aside')
+          document.body.append(container, origin, destination)
+          customElements.define('grid-rehome-on-disconnect', class extends HTMLElement {
+            disconnectedCallback() {
+              if (!this.parentNode) destination.append(this)
+            }
+          })
+          const stable = document.createElement('article')
+          const adopted = document.createElement('grid-rehome-on-disconnect')
+          const moved = document.createElement('article')
+          origin.append(stable, adopted, moved)
+          const grid = new Masonry(container, { columnWidth: 200 })
+          try {
+            const operation = grid.append([stable, adopted, moved].map((element, index) => ({
+              id: String(index), element, height: 20, colSpan: 1,
+            })))
+            await Promise.resolve()
+            destination.append(moved)
+            let message = ''
+            try { await operation } catch (error) { message = error.message }
+            return { message, restored: stable.parentNode === origin, moved: moved.parentNode === destination,
+              adopted: adopted.parentNode === destination, items: grid.getItems().length,
+              wrappers: container.querySelectorAll('.masonry-item').length }
+          } finally { grid.destroy(); container.remove(); origin.remove(); destination.remove() }
+        })
+        assert.match(result.message, /moved out of its wrapper/)
+        assert.ok(result.restored && result.moved && result.adopted, JSON.stringify(result))
+        assert.equal(result.items, 0)
+        assert.equal(result.wrappers, 0)
+      })
+    })
+
     test('rolling back a pending append restores custom elements without invoking their removal hook', async () => {
       await check(async page => {
         const result = await page.evaluate(async () => {

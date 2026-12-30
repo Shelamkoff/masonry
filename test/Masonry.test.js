@@ -487,6 +487,38 @@ test('does not commit a pending item that the caller has moved out of its wrappe
   masonry.destroy()
 })
 
+test('rollback preserves the parent selected by a disconnecting custom card', async () => {
+  const { container } = createContainer(200)
+  const origin = document.createElement('aside')
+  const destination = document.createElement('aside')
+  document.body.append(origin, destination)
+  dom.window.customElements.define('grid-rollback-rehome-card', class extends dom.window.HTMLElement {
+    disconnectedCallback() {
+      if (!this.parentNode) destination.append(this)
+    }
+  })
+  const stable = card('stable')
+  const adopted = document.createElement('grid-rollback-rehome-card')
+  const moved = card('moved')
+  origin.append(stable, adopted, moved)
+  const grid = new Masonry(container, { columnWidth: 200 })
+  try {
+    const operation = grid.append([stable, adopted, moved].map((element, index) => ({
+      id: String(index), element, height: 20, colSpan: 1,
+    })))
+    await Promise.resolve()
+    destination.append(moved)
+    await assert.rejects(operation, /moved out of its wrapper/)
+    assert.deepEqual([...origin.children].map(node => node.textContent), ['stable'])
+    assert.equal(adopted.parentNode, destination)
+    assert.equal(moved.parentNode, destination)
+    assert.equal(container.querySelector('.masonry-item'), null)
+    assert.deepEqual(grid.getItems(), [])
+    await grid.append([{ id: '0', element: stable, height: 20, colSpan: 1 }])
+    assert.equal(grid.getItems()[0].element, stable)
+  } finally { grid.destroy(); container.remove(); origin.remove(); destination.remove() }
+})
+
 test('rollback restores all cards when a card has a throwing public removal hook', async () => {
   const { container } = createContainer(200)
   const grid = new Masonry(container, { columnWidth: 200, gap: 10, contentLoadTimeout: 60_000 })
