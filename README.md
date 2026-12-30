@@ -118,8 +118,19 @@ cannot be appended as items. IDs are trimmed consistently by `append` and `remov
 
 ### `append(items)`
 
-Returns a promise for that batch. A failed batch rejects without blocking
-later appends.
+Initial validation and ID reservation happen before `append()` returns. For example,
+a duplicate ID throws synchronously, even if its first batch is still queued.
+For an accepted batch, `append()` returns a promise. Failures during insertion
+or layout reject that promise without blocking later batches. Use `try` around
+`await grid.append(items)` to handle both kinds of failure:
+
+```js
+try {
+  await grid.append(items)
+} catch (error) {
+  reportError(error)
+}
+```
 
 ### `remove(id)`
 
