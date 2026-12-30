@@ -165,14 +165,15 @@ export class Masonry {
       this.#resizeObserver = new ResizeObserverCtor(onResize)
       this.#resizeObserver.observe(container, { box: 'border-box' })
 
-      if (this.#options.loadMore) {
+      const loadMore = this.#options.loadMore
+      if (loadMore) {
         this.#infiniteScroll = new InfiniteScroll(
           container,
           async () => {
             const generation = ++this.#loadGeneration
             this.emit('scroll:loadmore')
             if (this.#destroyed) return false
-            const shouldContinue = await this.#options.loadMore()
+            const shouldContinue = await loadMore()
             await this.#appendQueue
             // A windowed feed may remove older items while adding a page.
             // The tail belongs to this load only if a new item is still present.

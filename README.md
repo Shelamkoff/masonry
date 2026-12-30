@@ -91,7 +91,7 @@ gutters, and CSS transforms are accounted for without changing column sizing.
 | `fadeInDuration` | `number` | `400` | New-item fade duration in ms |
 | `contentLoadTimeout` | `number` | `10000` | Maximum wait for media/fonts in ms |
 | `infiniteScrollThreshold` | `number` | `200` | Preload distance for `loadMore` |
-| `loadMore` | `() => boolean \| void \| Promise<boolean \| void>` | — | Enables infinite loading; return `false` at the end |
+| `loadMore` | `(this: undefined) => boolean \| void \| Promise<boolean \| void>` | — | Enables infinite loading; return `false` at the end |
 
 All numeric options must be finite. Optional numeric defaults apply when
 omitted or `undefined`; explicit `null` is invalid. Dimensions and durations
@@ -163,6 +163,8 @@ Return `false` from `loadMore` when the data source is exhausted. Masonry then
 pauses its sentinel instead of repeatedly invoking an empty loader. After a
 successful append, it checks the sentinel again, allowing short pages to fill
 the viewport. A callback that adds no items does not cause an automatic retry loop.
+Like event handlers, `loadMore` is invoked without a receiver; bind an application
+method before passing it if it needs `this`.
 
 A click in a nested Masonry item belongs only to its innermost grid, including
 light and shadow DOM. If that item is retired before delegated handling,

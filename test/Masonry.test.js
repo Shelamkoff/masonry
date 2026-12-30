@@ -358,6 +358,37 @@ test('scroll:loadmore has no arguments and scroll:error receives the rejected va
   }
 })
 
+test('loadMore is a detached callback and explicitly bound application methods keep their receiver', async () => {
+  const values = []
+  const application = {
+    calls: 0,
+    loadMore() {
+      this.calls += 1
+      values.push(this)
+      return false
+    },
+  }
+  for (const loadMore of [
+    function () {
+      values.push(this)
+      return false
+    },
+    application.loadMore.bind(application),
+  ]) {
+    const { container } = createContainer()
+    const grid = new Masonry(container, { columnWidth: 200, loadMore })
+    try {
+      FakeIntersectionObserver.instances.at(-1).intersect()
+      await flush()
+      FakeIntersectionObserver.instances.at(-1).intersect(false)
+      FakeIntersectionObserver.instances.at(-1).intersect()
+      await flush()
+    } finally { grid.destroy(); container.remove() }
+  }
+  assert.deepEqual(values, [undefined, application])
+  assert.equal(application.calls, 1)
+})
+
 test('stops infinite loading when loadMore returns false', async () => {
   FakeIntersectionObserver.instances = []
   const { container } = createContainer()

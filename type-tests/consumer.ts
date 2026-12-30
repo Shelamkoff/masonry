@@ -56,6 +56,19 @@ export function useMasonry(container: HTMLElement, element: HTMLElement) {
       this.count++
     },
   }
+  // The infinite loader is also a detached application callback.
+  // @ts-expect-error a loader cannot require an unavailable object receiver
+  const invalidLoader: MasonryOptions = { columnWidth: 200, loadMore: receiver.onLoad }
+  const boundLoader: MasonryOptions = { columnWidth: 200, loadMore: receiver.onLoad.bind(receiver) }
+  const detachedLoader: MasonryOptions = {
+    columnWidth: 200,
+    loadMore() {
+      const absent: undefined = this
+      void absent
+      return false
+    },
+  }
+  void [invalidLoader, boundLoader, detachedLoader]
   // @ts-expect-error a detached handler cannot require an object receiver
   masonry.on('item:click', receiver.onClick)
   // @ts-expect-error once has the same detached receiver contract
