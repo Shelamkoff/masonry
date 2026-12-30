@@ -158,7 +158,9 @@ light and shadow DOM. If that item is retired before delegated handling,
 the click is not reassigned to an enclosing grid. Item events do not stop
 the native click from propagating.
 
-`on` and `once` return an unsubscribe function.
+`on` and `once` return an unsubscribe function. Events invoke handlers without a
+receiver. Bind object methods that require `this` before registration and keep
+the same bound function if you use `off`.
 
 ## Development
 

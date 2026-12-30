@@ -110,6 +110,53 @@ test('appends, lays out, emits clicks, and returns defensive data objects', asyn
   masonry.destroy()
 })
 
+test('event handlers run detached and bound callbacks preserve receiver and removal identity', async () => {
+  const { container } = createContainer()
+  const masonry = new Masonry(container, { columnWidth: 200, gap: 10 })
+  const element = card('receiver')
+  const observed = []
+  const receiver = {
+    layouts: [],
+    clicks: [],
+    layout(payload) { this.layouts.push(payload.columnCount) },
+    click(payload) { this.clicks.push(payload.item.id) },
+  }
+  const layout = receiver.layout.bind(receiver)
+  const click = receiver.click.bind(receiver)
+  try {
+    masonry.on('layout:complete', function (payload) {
+      observed.push([this, payload.columnCount])
+    })
+    masonry.on('layout:complete', layout)
+    masonry.once('layout:complete', layout)
+    masonry.on('item:click', function (payload) {
+      observed.push([this, payload.item.id])
+    })
+    masonry.on('item:click', click)
+    masonry.once('item:click', click)
+    // An unbound method is a different identity and off never calls it.
+    masonry.off('layout:complete', receiver.layout)
+    masonry.off('item:click', receiver.click)
+    await masonry.append([{ id: 'receiver', element, height: 20, colSpan: 1 }])
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    masonry.layout()
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    assert.deepEqual(receiver.layouts, [3, 3, 3])
+    assert.deepEqual(receiver.clicks, ['receiver', 'receiver', 'receiver'])
+    masonry.off('layout:complete', layout)
+    masonry.off('item:click', click)
+    masonry.layout()
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    assert.deepEqual(receiver.layouts, [3, 3, 3])
+    assert.deepEqual(receiver.clicks, ['receiver', 'receiver', 'receiver'])
+    assert.deepEqual(observed, [
+      [undefined, 3], [undefined, 'receiver'],
+      [undefined, 3], [undefined, 'receiver'],
+      [undefined, 3], [undefined, 'receiver'],
+    ])
+  } finally { masonry.destroy(); container.remove() }
+})
+
 test('append snapshots item properties supplied by class getters', async () => {
   const { container } = createContainer()
   const masonry = new Masonry(container, { columnWidth: 200, gap: 10 })

@@ -1,13 +1,14 @@
 import type { MasonryOptions, MasonryItemData, MasonryEventMap } from './types.js'
 
 type Handler<T extends any[]> = (...args: T) => void
+type DetachedHandler<T extends any[]> = (this: undefined, ...args: T) => void
 
 export class Masonry {
   constructor(container: HTMLElement | string, options: MasonryOptions)
 
   on<E extends keyof MasonryEventMap & string>(
     event: E,
-    handler: Handler<MasonryEventMap[E]>,
+    handler: DetachedHandler<MasonryEventMap[E]>,
   ): () => void
 
   off<E extends keyof MasonryEventMap & string>(
@@ -17,7 +18,7 @@ export class Masonry {
 
   once<E extends keyof MasonryEventMap & string>(
     event: E,
-    handler: Handler<MasonryEventMap[E]>,
+    handler: DetachedHandler<MasonryEventMap[E]>,
   ): () => void
 
   append(items: MasonryItemData[]): Promise<void>
