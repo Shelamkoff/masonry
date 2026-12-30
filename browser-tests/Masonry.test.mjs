@@ -229,6 +229,34 @@ for (const name of names) {
       })
     })
 
+    test('string selectors stay in the global document; element references target the iframe', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const parentHost = document.body.appendChild(document.createElement('section'))
+          parentHost.className = 'matching-grid'
+          const frame = document.body.appendChild(document.createElement('iframe'))
+          const owner = frame.contentDocument
+          const frameHost = owner.body.appendChild(owner.createElement('section'))
+          frameHost.className = 'matching-grid'
+          const parentGrid = new Masonry('.matching-grid', { columnWidth: 100 })
+          const frameGrid = new Masonry(owner.querySelector('.matching-grid'), { columnWidth: 100 })
+          try {
+            const first = document.createElement('article')
+            const second = document.createElement('article')
+            await parentGrid.append([{ id: 'one', element: first, height: 20, colSpan: 1 }])
+            await frameGrid.append([{ id: 'two', element: second, height: 20, colSpan: 1 }])
+            return [parentHost.contains(first), frameHost.contains(second), second.ownerDocument === owner]
+          } finally {
+            frameGrid.destroy()
+            parentGrid.destroy()
+            frame.remove()
+            parentHost.remove()
+          }
+        })
+        assert.deepEqual(result, [true, true, true])
+      })
+    })
+
     test('owns layout, cards and teardown in an iframe container', async () => {
       await check(async page => {
         const observation = await page.evaluate(async () => {

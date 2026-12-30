@@ -181,10 +181,17 @@ strict TypeScript consumers using Node16, NodeNext, and Bundler resolution.
 
 The runtime requires a browser document and `ResizeObserver`; infinite loading
 also requires `IntersectionObserver`. Importing the package during SSR is safe,
-but instantiate the grid after mounting in the browser. The container must be
-an HTML element from the current browser realm; item elements can be adopted
-from another document. Base CSS is required. Large unbounded feeds retain their
-DOM items; remove old items or provide application-level windowing when needed.
+but instantiate the grid after mounting in the browser. A string selector is
+resolved against the global `document`, not inside an iframe. To target a grid
+in a loaded same-origin iframe, pass the element directly and load the base CSS
+in the iframe document:
+
+```js
+const grid = new Masonry(frame.contentDocument.querySelector('.grid'), { columnWidth: 260 })
+```
+
+Item elements can be adopted from another document. Large unbounded feeds retain
+their DOM items; remove old items or provide application-level windowing when needed.
 
 ## License
 
