@@ -828,6 +828,27 @@ test('append accepts adopted elements created in another document', async () => 
   }
 })
 
+test('constructor restores the container when the initial position write fails', () => {
+  const { container } = createContainer()
+  container.className = 'feed'
+  container.style.setProperty('position', 'absolute', 'important')
+  const failure = new Error('host rejected positioning')
+  const style = container.style
+  Object.defineProperty(style, 'position', {
+    configurable: true,
+    get: () => style.getPropertyValue('position'),
+    set(value) {
+      delete style.position
+      style.setProperty('position', value)
+      throw failure
+    },
+  })
+  assert.throws(() => new Masonry(container, { columnWidth: 200 }), error => error === failure)
+  assert.equal(container.className, 'feed')
+  assert.equal(style.position, 'absolute')
+  assert.equal(style.getPropertyPriority('position'), 'important')
+})
+
 test('constructor rolls back container state when observer setup fails', () => {
   const { container } = createContainer()
   container.style.position = 'absolute'

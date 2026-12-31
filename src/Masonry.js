@@ -125,14 +125,14 @@ export class Masonry {
     this.#originalHeightPriority = container.style.getPropertyPriority('height')
     this.#originalPositionPriority = container.style.getPropertyPriority('position')
     this.#hadContainerClass = container.classList.contains('masonry-container')
-    container.classList.add('masonry-container')
-    container.style.position = 'relative'
 
     this.#debouncedLayout = debounce(() => {
       if (!this.#destroyed) this.layout()
     }, 100)
 
     try {
+      container.classList.add('masonry-container')
+      container.style.position = 'relative'
       this.#containerMetrics = this.#measureContainer()
       this.#containerWidth = this.#containerMetrics.width
       const onResize = entries => {
