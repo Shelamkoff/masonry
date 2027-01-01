@@ -19,11 +19,11 @@ export interface MasonryOptions {
   infiniteScrollThreshold?: number
   /** Maximum wait for media and fonts before measurement, in ms. Default: 10000. */
   contentLoadTimeout?: number
-  /** Callback fired when the user scrolls near the bottom. */
   /**
-   * Callback fired near the bottom. Return false when there are no more items.
+   * Callback called without a receiver near the bottom.
+   * Return false when there are no more items. Bind methods that require this.
    */
-  loadMore?: () => boolean | void | Promise<boolean | void>
+  loadMore?: (this: undefined) => boolean | void | Promise<boolean | void>
 }
 
 export interface MasonryItemData {

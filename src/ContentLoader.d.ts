@@ -6,5 +6,6 @@ export interface ContentLoaderOptions {
 export class ContentLoader {
   constructor(options?: ContentLoaderOptions)
   waitForContent(element: HTMLElement): Promise<void>
+  waitForFonts(element: HTMLElement, remaining: number): Promise<void>
   cancelAll(): void
 }

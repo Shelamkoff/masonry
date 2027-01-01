@@ -63,25 +63,33 @@ export function getColumnCount(containerWidth, columnWidth, gap) {
     throw new RangeError('Masonry column count must be a positive safe integer')
   }
 
-  // At very different numeric scales the quotient can round up to a whole
-  // column even when its gaps leave no room for the requested width.
-  while (count > 1) {
-    const availableWidth = containerWidth - (count - 1) * gap
-    const requiredWidth = count * columnWidth
-    if (
-      availableWidth > 0
-      && availableWidth >= requiredWidth - Number.EPSILON * containerWidth
-    ) break
-    count -= 1
+  function fits(columns) {
+    const gaps = (columns - 1) * gap
+    if (gaps >= containerWidth) return false
+    const width = columns * columnWidth + gaps
+    // Near a boundary the quotient and the sum can round in opposite
+    // directions. Reconstruct the CSS lengths in exact integer units when
+    // possible, then compare without giving a narrower container extra room.
+    if (Math.abs(width - containerWidth) <= 2 * Number.EPSILON * containerWidth) {
+      for (let scale = 1; Number.isSafeInteger(scale); scale *= 10) {
+        const columnUnits = Math.round(columnWidth * scale)
+        const gapUnits = Math.round(gap * scale)
+        const total = columns * columnUnits + (columns - 1) * gapUnits
+        // A rounding error of half a unit can change the reconstructed
+        // decimal. Keep the original precision for computed column widths.
+        if (total * Number.EPSILON >= 0.5) break
+        if (columnUnits / scale === columnWidth && gapUnits / scale === gap) {
+          return total / scale <= containerWidth
+        }
+      }
+      // Use the same division as LayoutEngine for e.g. one third of a row.
+      return (containerWidth - gaps) / columns >= columnWidth
+    }
+    return width <= containerWidth
   }
 
-  // Division can round an exact fit below the next integer. Only recover that
-  // column when its actual rendered width still meets the requested minimum.
-  const nextCount = count + 1
-  if (
-    Number.isSafeInteger(nextCount)
-    && (containerWidth - count * gap) / nextCount >= columnWidth
-  ) count = nextCount
+  while (count > 1 && !fits(count)) count -= 1
+  if (Number.isSafeInteger(count + 1) && fits(count + 1)) count += 1
 
   return count
 }

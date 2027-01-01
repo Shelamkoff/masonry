@@ -1,5 +1,7 @@
 import { isHTMLElement } from './utils.js'
 
+const MAX_TIMEOUT_MS = 2_147_483_647
+
 /**
  * Waits until images, video metadata, and web fonts are ready for measurement.
  */
@@ -25,7 +27,21 @@ export class ContentLoader {
    * @param {HTMLElement} element
    * @returns {Promise<void>}
    */
-  async waitForContent(element) {
+  waitForContent(element) {
+    return this.#wait(element, this.#timeout, true)
+  }
+
+  /**
+   * Recheck font selection after the grid assigns its final column span.
+   * @param {HTMLElement} element
+   * @param {number} remaining
+   * @returns {Promise<void>}
+   */
+  waitForFonts(element, remaining) {
+    return this.#wait(element, remaining, false)
+  }
+
+  async #wait(element, timeoutMs, media) {
     if (!isHTMLElement(element)) {
       throw new TypeError('ContentLoader element must be an HTMLElement')
     }
@@ -36,21 +52,33 @@ export class ContentLoader {
 
     try {
       const pendingMedia = []
-      const images = this.#collect(element, 'img')
-      for (const image of images) {
-        if (!image.complete) {
-          pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal))
+      if (media) {
+        const images = this.#collect(element, 'img')
+        for (const image of images) {
+          if (signal.aborted) return
+          if (!image.complete) {
+            pendingMedia.push(this.#waitForEvents(image, ['load', 'error'], signal, () => image.complete))
+          }
+        }
+
+        if (signal.aborted) return
+        const videos = this.#collect(element, 'video')
+        for (const video of videos) {
+          if (signal.aborted) return
+          const readyState = video.readyState
+          if (signal.aborted) return
+          if (readyState < video.HAVE_METADATA && !video.error) {
+            pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal, () => {
+              const state = video.readyState
+              return signal.aborted || state >= video.HAVE_METADATA || Boolean(video.error)
+            }))
+          }
         }
       }
 
-      const videos = this.#collect(element, 'video')
-      for (const video of videos) {
-        if (video.readyState < video.HAVE_METADATA && !video.error) {
-          pendingMedia.push(this.#waitForEvents(video, ['loadedmetadata', 'error'], signal))
-        }
-      }
-
+      if (signal.aborted) return
       const fonts = element.ownerDocument.fonts
+      if (signal.aborted) return
       if (fonts) {
         pendingMedia.push(Promise.resolve(fonts.ready).then(() => undefined))
       }
@@ -59,10 +87,21 @@ export class ContentLoader {
 
       let timer
       const timeout = new Promise(resolve => {
-        timer = setTimeout(resolve, this.#timeout)
+        // A larger delay overflows native timers and fires almost immediately.
+        const deadline = timeoutMs > MAX_TIMEOUT_MS ? performance.now() + timeoutMs : 0
+        const schedule = remaining => {
+          if (signal.aborted) return
+          if (remaining <= MAX_TIMEOUT_MS) {
+            timer = setTimeout(resolve, remaining)
+          } else {
+            timer = setTimeout(() => schedule(Math.max(0, deadline - performance.now())), MAX_TIMEOUT_MS)
+          }
+        }
+        schedule(timeoutMs)
       })
       const aborted = new Promise(resolve => {
-        signal.addEventListener('abort', resolve, { once: true })
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', resolve, { once: true })
       })
 
       try {
@@ -81,10 +120,12 @@ export class ContentLoader {
   }
 
   cancelAll() {
-    for (const controller of this.#pending) {
+    // Cleanup can synchronously start another wait. Only abort this batch.
+    const pending = this.#pending
+    this.#pending = new Set()
+    for (const controller of pending) {
       controller.abort()
     }
-    this.#pending.clear()
   }
 
   #collect(element, selector) {
@@ -92,20 +133,64 @@ export class ContentLoader {
     return element.matches(selector) ? [element, ...descendants] : descendants
   }
 
-  #waitForEvents(target, eventNames, signal) {
+  #waitForEvents(target, eventNames, signal, isReady) {
     return new Promise(resolve => {
+      let settled = false
+      let registering = true
+      let delivered = false
+      let verificationTimer = null
       const done = () => {
+        if (settled) return
+        settled = true
+        if (verificationTimer !== null) clearTimeout(verificationTimer)
+        verificationTimer = null
         for (const eventName of eventNames) {
-          target.removeEventListener(eventName, done)
+          target.removeEventListener(eventName, onMediaEvent)
         }
         signal.removeEventListener('abort', done)
         resolve()
       }
-
-      for (const eventName of eventNames) {
-        target.addEventListener(eventName, done, { once: true })
+      const verify = () => {
+        if (settled) return
+        if (signal.aborted) return done()
+        try {
+          if (isReady()) done()
+        } catch { done() }
       }
-      signal.addEventListener('abort', done, { once: true })
+      const onMediaEvent = () => {
+        // A native event may run microtasks between its listeners. Recheck
+        // current readiness in one owned task after the entire dispatch, so
+        // application handlers can synchronously replace a retired resource.
+        if (settled) return
+        if (registering) delivered = true
+        else if (verificationTimer === null) {
+          verificationTimer = setTimeout(() => {
+            verificationTimer = null
+            verify()
+          }, 0)
+        }
+      }
+
+      // A host hook may cancel the wait or throw after adding a listener.
+      // Retain the listeners only while the same bounded wait owns the media.
+      if (signal.aborted) return resolve()
+      try {
+        for (const eventName of eventNames) {
+          target.addEventListener(eventName, onMediaEvent)
+          if (signal.aborted) return done()
+          // A synchronous event during registration has already finished
+          // dispatching when addEventListener returns.
+          if (delivered) {
+            delivered = false
+            verify()
+            if (settled) return
+          }
+        }
+        signal.addEventListener('abort', done, { once: true })
+        registering = false
+      } catch {
+        done()
+      }
     })
   }
 }
