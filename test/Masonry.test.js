@@ -1146,6 +1146,26 @@ test('fractional columns distinguish an exact fit from the preceding representab
   }
 })
 
+test('dividing available space equally keeps computed thirds, sevenths and elevenths on one row', async () => {
+  const gap = 10
+  for (const [width, count] of [[790, 3], [510, 7], [456, 11]]) {
+    const { container, setWidth } = createContainer(width)
+    const columnWidth = (width - (count - 1) * gap) / count
+    const grid = new Masonry(container, { columnWidth, gap, transitionDuration: 0, fadeInDuration: 0 })
+    try {
+      await grid.append(Array.from({ length: count }, (_, i) => ({
+        id: String(i), element: card(String(i)), height: 20,
+      })))
+      assert.equal(grid.getColumnCount(), count)
+      assert.equal(container.style.height, '20px')
+      setWidth(width - 0.01)
+      grid.layout()
+      assert.equal(grid.getColumnCount(), count - 1)
+      assert.equal(container.style.height, '50px')
+    } finally { grid.destroy(); container.remove() }
+  }
+})
+
 test('relayout reports the new column count once and leaves independent listeners intact', async () => {
   const { container, setWidth } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0, fadeInDuration: 0 })

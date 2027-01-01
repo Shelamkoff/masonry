@@ -75,11 +75,15 @@ export function getColumnCount(containerWidth, columnWidth, gap) {
         const columnUnits = Math.round(columnWidth * scale)
         const gapUnits = Math.round(gap * scale)
         const total = columns * columnUnits + (columns - 1) * gapUnits
-        if (!Number.isSafeInteger(total)) break
+        // A rounding error of half a unit can change the reconstructed
+        // decimal. Keep the original precision for computed column widths.
+        if (total * Number.EPSILON >= 0.5) break
         if (columnUnits / scale === columnWidth && gapUnits / scale === gap) {
           return total / scale <= containerWidth
         }
       }
+      // Use the same division as LayoutEngine for e.g. one third of a row.
+      return (containerWidth - gaps) / columns >= columnWidth
     }
     return width <= containerWidth
   }
