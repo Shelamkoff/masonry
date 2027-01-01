@@ -1108,6 +1108,44 @@ test('late media in a nested grid updates an enclosing auto span without sharing
   }
 })
 
+test('exact decimal gaps keep a full row without fitting an extra column in a narrower grid', async () => {
+  for (const [width, gap, count] of [[256.4, 0.7, 3], [1026.6, 0.6, 12]]) {
+    const { container, setWidth } = createContainer(width)
+    const grid = new Masonry(container, { columnWidth: 85, gap, transitionDuration: 0, fadeInDuration: 0 })
+    try {
+      await grid.append(Array.from({ length: count }, (_, i) => ({
+        id: String(i), element: card(String(i)), height: 20,
+      })))
+      assert.equal(grid.getColumnCount(), count)
+      assert.equal(container.style.height, '20px')
+      setWidth(width - Number.EPSILON * width)
+      grid.layout()
+      assert.equal(grid.getColumnCount(), count - 1)
+      assert.equal(parseFloat(container.style.height), 40 + gap)
+      setWidth(width)
+      grid.layout()
+      assert.equal(grid.getColumnCount(), count)
+      assert.equal(container.style.height, '20px')
+    } finally { grid.destroy(); container.remove() }
+  }
+})
+
+test('fractional columns distinguish an exact fit from the preceding representable width', () => {
+  for (const [width, columnWidth, gap, count] of [[151, 50.2, 0.2, 3], [100.4, 50, 0.4, 2]]) {
+    const { container, setWidth } = createContainer(width)
+    const grid = new Masonry(container, { columnWidth, gap })
+    try {
+      assert.equal(grid.getColumnCount(), count)
+      const boundary = new DataView(new ArrayBuffer(8))
+      boundary.setFloat64(0, width)
+      boundary.setBigUint64(0, boundary.getBigUint64(0) - 1n)
+      setWidth(boundary.getFloat64(0))
+      grid.layout()
+      assert.equal(grid.getColumnCount(), count - 1)
+    } finally { grid.destroy(); container.remove() }
+  }
+})
+
 test('relayout reports the new column count once and leaves independent listeners intact', async () => {
   const { container, setWidth } = createContainer()
   const grid = new Masonry(container, { columnWidth: 200, gap: 10, transitionDuration: 0, fadeInDuration: 0 })
