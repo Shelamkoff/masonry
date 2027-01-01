@@ -22,6 +22,7 @@ export class Masonry {
 
   append(items: MasonryItemData[]): Promise<void>
   remove(id: string): void
+  setGap(gap: number): void
   layout(): void
   getItems(): MasonryItemData[]
   getColumnCount(): number

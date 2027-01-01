@@ -109,6 +109,11 @@ later appends.
 
 Removes one item and recalculates the layout.
 
+### `setGap(gap)`
+
+Pass a finite, nonnegative number of pixels. Changing the gap recalculates
+the layout synchronously and keeps focused elements in place.
+
 ### `layout()`
 
 Forces a synchronous layout recalculation.

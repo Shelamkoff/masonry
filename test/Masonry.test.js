@@ -110,6 +110,28 @@ test('appends, lays out, emits clicks, and returns defensive data objects', asyn
   masonry.destroy()
 })
 
+test('changing the gap recalculates columns without moving a focused card', async t => {
+  const { container } = createContainer()
+  const masonry = new Masonry(container, { columnWidth: 200, gap: 10 })
+  t.after(() => { masonry.destroy(); container.remove() })
+  const input = document.createElement('input')
+  await masonry.append([{ id: 'editor', element: input, height: 50, colSpan: 1 }])
+  const wrapper = input.parentElement
+  input.focus()
+  assert.equal(masonry.getColumnCount(), 3)
+  masonry.setGap(20)
+  assert.equal(masonry.getColumnCount(), 2)
+  assert.equal(wrapper.style.width, '300px')
+  assert.equal(input.parentElement, wrapper)
+  assert.equal(document.activeElement, input)
+  for (const gap of [-1, NaN, Infinity, '0']) assert.throws(() => masonry.setGap(gap), /gap/)
+  assert.equal(masonry.getColumnCount(), 2)
+  masonry.setGap(0)
+  assert.equal(masonry.getColumnCount(), 3)
+  masonry.destroy()
+  assert.throws(() => masonry.setGap(10), /destroyed/)
+})
+
 test('append snapshots item properties supplied by class getters', async () => {
   const { container } = createContainer()
   const masonry = new Masonry(container, { columnWidth: 200, gap: 10 })
@@ -134,6 +156,30 @@ test('append snapshots item properties supplied by class getters', async () => {
     masonry.destroy()
   }
 })
+
+for (const conflict of ['id', 'element']) {
+  test(`append respects a nested reservation of an earlier ${conflict}`, async t => {
+    const { container } = createContainer()
+    const grid = new Masonry(container, { columnWidth: 200 })
+    const first = { id: 'a', element: card('a'), height: 20, colSpan: 1 }
+    const nested = { ...first, ...(conflict === 'id' ? { element: card('other') } : { id: 'other' }) }
+    let inner, outer
+    t.after(async () => {
+      await Promise.allSettled([inner, outer])
+      grid.destroy()
+    })
+    const second = {
+      get id() { inner = grid.append([nested]); return 'b' },
+      element: card('b'), height: 20, colSpan: 1,
+    }
+    assert.throws(() => { outer = grid.append([first, second]) }, /already in use/)
+    await inner
+    assert.deepEqual(grid.getItems(), [nested])
+    assert.equal(container.querySelector('.masonry-item').firstChild, nested.element)
+    await grid.append([{ id: 'b', element: second.element, height: 20, colSpan: 1 }])
+    assert.deepEqual(grid.getItems().map(item => item.id), [nested.id, 'b'])
+  })
+}
 
 test('a rejected append does not poison later queued operations', async () => {
   const { container, setWidth } = createContainer(0)
@@ -169,6 +215,24 @@ test('destroy is idempotent, unwraps items, and restores container state', async
   assert.equal(container.style.height, '24px')
   assert.equal(container.classList.contains('masonry-container'), false)
   assert.throws(() => masonry.layout(), /destroyed/)
+})
+
+test('removing an earlier card during a media wait keeps the published indices contiguous', async t => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  t.after(() => grid.destroy())
+  await grid.append([{ id: 'a', element: card('a'), height: 20, colSpan: 1 }])
+  const image = document.createElement('img')
+  Object.defineProperty(image, 'complete', { value: false })
+  const pending = grid.append([{ id: 'b', element: image }])
+  await flush()
+  assert.equal(container.contains(image), true)
+  grid.remove('a')
+  image.dispatchEvent(new dom.window.Event('load'))
+  await pending
+  await grid.append([{ id: 'c', element: card('c'), height: 20, colSpan: 1 }])
+  const wrappers = container.querySelectorAll('.masonry-item')
+  assert.deepEqual(Array.from(wrappers, node => node.dataset.masonryIndex), ['0', '1'])
 })
 
 test('remove reindexes remaining items and validates ids', async () => {
@@ -290,6 +354,44 @@ test('invalid sparse batches do not reserve otherwise valid item IDs', async () 
   await masonry.append([item])
   assert.equal(masonry.getItems()[0].id, 'reusable')
   masonry.destroy()
+})
+
+test('a published layout stays visible and consistent when the animation frame is unavailable', async t => {
+  const { container } = createContainer(200)
+  const grid = new Masonry(container, { columnWidth: 200, gap: 10 })
+  t.after(() => grid.destroy())
+  const heights = []
+  grid.on('layout:complete', event => heights.push(event.containerHeight))
+  await grid.append([{ id: 'existing', element: card('existing'), height: 100, colSpan: 1 }])
+
+  const next = card('next')
+  const request = t.mock.method(globalThis, 'requestAnimationFrame', () => { throw new Error('frame unavailable') })
+  await grid.append([{ id: 'next', element: next, height: 100, colSpan: 1 }])
+  assert.deepEqual(heights, [100, 210])
+  assert.deepEqual(grid.getItems().map(item => item.id), ['existing', 'next'])
+  assert.equal(container.style.height, '210px')
+  assert.ok(next.parentElement.classList.contains('masonry-item--visible'))
+
+  request.mock.restore()
+  grid.remove('existing')
+  assert.equal(container.style.height, '100px')
+})
+
+test('destroy while requesting a reveal frame also cancels the returned frame', async t => {
+  const { container } = createContainer()
+  const grid = new Masonry(container, { columnWidth: 200 })
+  t.after(() => grid.destroy())
+  const frames = new Map()
+  t.mock.method(globalThis, 'requestAnimationFrame', callback => {
+    frames.set(0, callback)
+    grid.destroy()
+    return 0
+  })
+  t.mock.method(globalThis, 'cancelAnimationFrame', id => frames.delete(id))
+  const element = card('keep')
+  await grid.append([{ id: 'keep', element, height: 20, colSpan: 1 }])
+  assert.equal(element.parentNode, container)
+  assert.equal(frames.size, 0)
 })
 
 test('destroy from layout:complete leaves no new animation frames behind', async () => {
@@ -444,6 +546,85 @@ test('append accepts adopted elements created in another document', async () => 
     masonry.destroy()
     foreign.window.close()
   }
+})
+
+for (const failing of ['resize', 'intersection']) {
+  test(`destroy restores the grid even if the ${failing} observer fails to disconnect`, async () => {
+    const { container } = createContainer()
+    container.style.setProperty('height', '22px', 'important')
+    const masonry = new Masonry(container, { columnWidth: 200, loadMore: () => false })
+    const element = card('survivor')
+    await masonry.append([{ id: 'one', element, height: 75 }])
+    const [content, resize] = FakeResizeObserver.instances.slice(-2)
+    const observer = failing === 'resize' ? resize : FakeIntersectionObserver.instances.at(-1)
+    const failure = new Error('disconnect failed')
+    observer.disconnect = () => { throw failure }
+    let notifications = 0
+    masonry.on('layout:complete', () => { notifications++ })
+    assert.throws(() => masonry.destroy(), error => error === failure)
+    assert.doesNotThrow(() => masonry.destroy())
+    masonry.emit('layout:complete')
+    assert.equal(notifications, 0)
+    assert.equal(content.disconnected, true)
+    assert.deepEqual([...container.childNodes], [element])
+    assert.equal(container.classList.contains('masonry-container'), false)
+    assert.equal(container.style.height, '22px')
+    assert.equal(container.style.getPropertyPriority('height'), 'important')
+  })
+}
+
+test('failed setup retains the original error when rollback also fails', t => {
+  const { container } = createContainer()
+  const failure = new Error('observe failed')
+  t.mock.method(FakeResizeObserver.prototype, 'observe', () => { throw failure })
+  t.mock.method(FakeResizeObserver.prototype, 'disconnect', () => { throw new Error('cleanup failed') })
+  assert.throws(() => new Masonry(container, { columnWidth: 200 }), error => error === failure)
+  assert.equal(container.style.position, '')
+  assert.equal(container.classList.contains('masonry-container'), false)
+})
+
+test('a failed item observer publishes no layout and restores all original owners even if unobserve fails', async t => {
+  const { container } = createContainer()
+  const masonry = new Masonry(container, { columnWidth: 200 })
+  t.after(() => masonry.destroy())
+  const original = card('original')
+  await masonry.append([{ id: 'existing', element: original, height: 24, colSpan: 1 }])
+  const source = document.createElement('aside')
+  const first = card('first')
+  const last = card('last')
+  source.append(first, last)
+  const next = [{ id: 'next', element: first, height: 100 }, { id: 'last', element: last, height: 200 }]
+  const failure = new Error('observe failed')
+  const observer = FakeResizeObserver.instances.at(-1)
+  const observe = t.mock.method(observer, 'observe', () => { throw failure })
+  const unobserve = t.mock.method(observer, 'unobserve', () => { throw new Error('unobserve failed') })
+  const published = []
+  masonry.on('layout:complete', event => published.push(event.containerHeight))
+  await assert.rejects(masonry.append(next), error => error === failure)
+  assert.deepEqual(published, [])
+  assert.deepEqual([...source.children], [first, last])
+  assert.equal(container.style.height, '24px')
+  assert.deepEqual(masonry.getItems().map(item => item.id), ['existing'])
+  observe.mock.restore()
+  unobserve.mock.restore()
+  await masonry.append(next)
+  assert.deepEqual(masonry.getItems().map(item => item.id), ['existing', 'next', 'last'])
+})
+
+test('remove still detaches the wrapper and reflows surviving cards if unobserve fails', async t => {
+  const { container } = createContainer(200)
+  const masonry = new Masonry(container, { columnWidth: 200 })
+  t.after(() => masonry.destroy())
+  const first = card('first')
+  const last = card('last')
+  await masonry.append([{ id: 'first', element: first, height: 10 }, { id: 'last', element: last, height: 32 }])
+  const failure = new Error('unobserve failed')
+  t.mock.method(FakeResizeObserver.instances.at(-1), 'unobserve', () => { throw failure })
+  assert.throws(() => masonry.remove('first'), error => error === failure)
+  assert.equal(first.parentNode, null)
+  assert.equal(container.children.length, 1)
+  assert.equal(container.style.height, '32px')
+  assert.equal(last.parentNode.dataset.masonryIndex, '0')
 })
 
 test('constructor rolls back container state when observer setup fails', () => {

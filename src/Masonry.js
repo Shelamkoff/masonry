@@ -195,7 +195,7 @@ export class Masonry {
       container.addEventListener('load', this.#mediaHandler, true)
       container.addEventListener('error', this.#mediaHandler, true)
     } catch (error) {
-      this.destroy()
+      try { this.destroy() } catch { /* Preserve the original setup failure. */ }
       throw error
     }
   }
@@ -267,7 +267,6 @@ export class Masonry {
         const wrapper = this.#container.ownerDocument.createElement('div')
         wrapper.className = 'masonry-item'
         wrapper.dataset.masonryId = data.id
-        wrapper.dataset.masonryIndex = String(this.#items.length + created.length)
         wrapper.style.visibility = 'hidden'
         const initialSpan = this.#options.layoutMode === 'column'
           ? 1
@@ -322,7 +321,16 @@ export class Masonry {
       }
 
       const layoutItems = created.map(entry => entry.layoutItem)
+      // Admit the whole batch before publishing its geometry to listeners.
       for (const item of layoutItems) {
+        if (item.data.height === undefined || this.#autoSpanWrappers.has(item.wrapper)) {
+          this.#resizeObserver.observe(item.wrapper, { box: 'border-box' })
+          this.#assertActive()
+        }
+      }
+      for (const item of layoutItems) {
+        // Earlier cards may have been removed while media was loading.
+        item.wrapper.dataset.masonryIndex = String(this.#items.length)
         this.#items.push(item)
         this.#wrapperItems.set(item.wrapper, item)
       }
@@ -331,11 +339,7 @@ export class Masonry {
       this.layout()
       if (this.#destroyed) return
       for (const item of layoutItems) {
-        if (!this.#ownedWrappers.has(item.wrapper)) continue
-        item.wrapper.style.visibility = ''
-        if (item.data.height === undefined || this.#autoSpanWrappers.has(item.wrapper)) {
-          this.#resizeObserver.observe(item.wrapper, { box: 'border-box' })
-        }
+        if (this.#ownedWrappers.has(item.wrapper)) item.wrapper.style.visibility = ''
       }
       this.#scheduleReveal(
         layoutItems,
@@ -350,9 +354,7 @@ export class Masonry {
         this.#items = this.#items.filter(item => !wrappers.has(item.wrapper))
       }
       for (const entry of created) {
-        this.#ownedWrappers.delete(entry.wrapper)
-        this.#resizeObserver.unobserve(entry.wrapper)
-        this.#wrapperItems.delete(entry.wrapper)
+        try { this.#releaseWrapper(entry.wrapper) } catch { /* Finish rollback before rethrowing the append error. */ }
       }
       this.#rollbackCreated(created)
       this.#reindex()
@@ -372,13 +374,30 @@ export class Masonry {
     const index = this.#items.findIndex(item => item.data.id === id.trim())
     if (index === -1) return
     const [item] = this.#items.splice(index, 1)
-    this.#ownedWrappers.delete(item.wrapper)
-    this.#resizeObserver.unobserve(item.wrapper)
-    this.#wrapperItems.delete(item.wrapper)
-    if (item.data.element.parentNode === item.wrapper) item.data.element.remove()
-    item.wrapper.remove()
-    if (this.#destroyed) return
-    this.#reindex()
+    try {
+      this.#releaseWrapper(item.wrapper)
+    } finally {
+      if (item.data.element.parentNode === item.wrapper) item.data.element.remove()
+      item.wrapper.remove()
+      if (!this.#destroyed) {
+        this.#reindex()
+        this.layout()
+      }
+    }
+  }
+
+  #releaseWrapper(wrapper) {
+    this.#ownedWrappers.delete(wrapper)
+    this.#wrapperItems.delete(wrapper)
+    this.#resizeObserver.unobserve(wrapper)
+  }
+
+  /** @param {number} gap */
+  setGap(gap) {
+    this.#assertActive()
+    this.#assertFiniteOption('gap', gap, 0, true)
+    if (gap === this.#options.gap) return
+    this.#options.gap = gap
     this.layout()
   }
 
@@ -454,16 +473,22 @@ export class Masonry {
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
-    this.#resizeObserver?.disconnect()
-    this.#contentBoxObserver?.disconnect()
-    this.#infiniteScroll?.destroy()
+    // A throwing observer polyfill must not strand the other observers,
+    // pending media, user elements or the original container styles.
+    const failures = []
+    const release = action => {
+      try { action() } catch (error) { failures.push(error) }
+    }
+    release(() => this.#resizeObserver?.disconnect())
+    release(() => this.#contentBoxObserver?.disconnect())
+    release(() => this.#infiniteScroll?.destroy())
     this.#debouncedLayout?.cancel()
     this.#contentLoader.cancelAll()
     this.#container.removeEventListener('click', this.#clickHandler)
     this.#container.removeEventListener('load', this.#mediaHandler, true)
     this.#container.removeEventListener('error', this.#mediaHandler, true)
 
-    for (const frame of this.#animationFrames) this.#frameSource.cancelAnimationFrame(frame)
+    for (const frame of this.#animationFrames) release(() => this.#frameSource.cancelAnimationFrame(frame))
     this.#animationFrames.clear()
 
     for (const item of this.#items) {
@@ -483,6 +508,7 @@ export class Masonry {
       this.#container.classList.remove('masonry-container')
     }
     this.#events.clear()
+    if (failures.length) throw failures[0]
   }
 
   #normalizeOptions(options) {
@@ -547,10 +573,6 @@ export class Masonry {
       throw new TypeError('Masonry append expects an array of items')
     }
 
-    const ids = new Set()
-    const elements = new Set()
-    const existingIds = new Set(this.#items.map(item => item.data.id))
-    const existingElements = new Set(this.#items.map(item => item.data.element))
     const normalized = Array.from(items, (item, index) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
         throw new TypeError(`Masonry item at index ${index} must be an object`)
@@ -570,18 +592,6 @@ export class Masonry {
         throw new RangeError(`Masonry item "${id}" colSpan must be a positive integer`)
       }
 
-      if (ids.has(id) || existingIds.has(id) || this.#reservedIds.has(id)) {
-        throw new Error(`Masonry item id "${id}" is already in use`)
-      }
-      if (
-        elements.has(element)
-        || existingElements.has(element)
-        || this.#reservedElements.has(element)
-      ) {
-        throw new Error(`Masonry item "${id}" reuses an element that is already in use`)
-      }
-      ids.add(id)
-      elements.add(element)
       data.id = id
       data.element = element
       if (height !== undefined) data.height = height
@@ -591,6 +601,21 @@ export class Masonry {
     })
 
     this.#validateElementPlacement(normalized)
+    // An item getter or DOM operation can enqueue another batch. Validate
+    // the whole snapshot against current reservations before publishing any.
+    this.#assertActive()
+    const ids = new Set(this.#items.map(item => item.data.id))
+    const elements = new Set(this.#items.map(item => item.data.element))
+    for (const { id, element } of normalized) {
+      if (ids.has(id) || this.#reservedIds.has(id)) {
+        throw new Error(`Masonry item id "${id}" is already in use`)
+      }
+      if (elements.has(element) || this.#reservedElements.has(element)) {
+        throw new Error(`Masonry item "${id}" reuses an element that is already in use`)
+      }
+      ids.add(id)
+      elements.add(element)
+    }
     for (const item of normalized) {
       this.#reservedIds.add(item.id)
       this.#reservedElements.add(item.element)
@@ -666,7 +691,7 @@ export class Masonry {
   }
 
   #scheduleReveal(items, transitionDuration, transitionEasing, fadeInDuration) {
-    this.#scheduleFrame(() => {
+    const reveal = () => {
       for (const item of items) {
         if (!this.#ownedWrappers.has(item.wrapper)) continue
         item.wrapper.style.transition = [
@@ -675,15 +700,25 @@ export class Masonry {
         ].join(', ')
         item.wrapper.classList.add('masonry-item--visible')
       }
-    })
+    }
+    // The layout is already published. A failed animation must not roll
+    // back its cards while leaving the container and sentinel at their new height.
+    try { this.#scheduleFrame(reveal) }
+    catch { if (!this.#destroyed) reveal() }
   }
 
   #scheduleFrame(callback) {
-    const frame = this.#frameSource.requestAnimationFrame(() => {
+    let frame
+    let completed = false
+    frame = this.#frameSource.requestAnimationFrame(() => {
+      completed = true
       this.#animationFrames.delete(frame)
       if (!this.#destroyed) callback()
     })
-    this.#animationFrames.add(frame)
+    if (completed) return
+    // A host can destroy the grid before returning the frame handle.
+    if (this.#destroyed) this.#frameSource.cancelAnimationFrame(frame)
+    else this.#animationFrames.add(frame)
   }
 
   #rollbackCreated(created) {
